@@ -230,3 +230,8 @@ def test_slugs_in_text():
 def test_apac_in_title_does_not_override_specific_countries():
     assert job(title="Solutions Engineer, APAC", location="Singapore / Australia", source="ashby", remote_flag=True).geo == "blocked"
     assert job(title="Solutions Engineer, APAC", location="Remote", source="ashby", remote_flag=True).geo == "region-ok"
+
+
+def test_mojibake_repaired():
+    j = r.Job("remoteok", "acme", "Senior Engineer \u00e2\u0080\u0093 Platform", "u", location="Remote \u00e2\u0080\u0093 Worldwide")
+    assert j.title == "Senior Engineer – Platform" and j.location == "Remote – Worldwide"
