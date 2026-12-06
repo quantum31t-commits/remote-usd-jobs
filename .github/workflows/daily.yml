@@ -37,6 +37,6 @@ jobs:
         run: |
           git config user.name  "job-bot"
           git config user.email "job-bot@users.noreply.github.com"
-          git add results.csv results.json history.csv jobs.sqlite companies.txt
+          git add results.csv results.json history.csv jobs.sqlite companies.txt dead.txt
           git commit -m "Jobs update $(date -u +%F)" || echo "No changes"
           git push

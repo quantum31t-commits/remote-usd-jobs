@@ -48,6 +48,8 @@ COMPANIES_FILE = Path("companies.txt")   # lines like: greenhouse:stripe
 DB_FILE = Path("jobs.sqlite")
 OUT_CSV = Path("results.csv")
 
+import threading
+_local = threading.local()
 session = requests.Session()
 session.headers.update(UA)
 
@@ -56,6 +58,7 @@ def get_json(url, **kw):
     for attempt in range(3):
         try:
             r = session.get(url, timeout=TIMEOUT, **kw)
+            _local.status = r.status_code
             if r.status_code == 429:
                 time.sleep(5 * (attempt + 1))
                 continue
@@ -100,72 +103,118 @@ class Job:
 
 
 # ---------------------------------------------------------------------------
-# 1. DISCOVERY — Common Crawl index of ATS job-board URLs
+# 1. DISCOVERY — Internet Archive + Common Crawl indexes of ATS job-board URLs
 # ---------------------------------------------------------------------------
-ATS_PATTERNS = {
-    # crawl url pattern            -> (ats, regex extracting the slug)
-    "boards.greenhouse.io/*":      ("greenhouse", r"boards\.greenhouse\.io/(?:embed/job_board\?for=)?([A-Za-z0-9_-]+)"),
-    "job-boards.greenhouse.io/*":  ("greenhouse", r"job-boards\.greenhouse\.io/([A-Za-z0-9_-]+)"),
-    "jobs.lever.co/*":             ("lever",      r"jobs\.lever\.co/([A-Za-z0-9_.-]+)"),
-    "jobs.eu.lever.co/*":          ("lever_eu",   r"jobs\.eu\.lever\.co/([A-Za-z0-9_.-]+)"),
-    "jobs.ashbyhq.com/*":          ("ashby",      r"jobs\.ashbyhq\.com/([A-Za-z0-9_.%-]+)"),
-    "apply.workable.com/*":        ("workable",   r"apply\.workable\.com/([A-Za-z0-9_-]+)"),
-    "jobs.smartrecruiters.com/*":  ("smartrecruiters", r"jobs\.smartrecruiters\.com/([A-Za-z0-9_-]+)"),
-    "*.recruitee.com":             ("recruitee",  r"https?://([A-Za-z0-9-]+)\.recruitee\.com"),
+# Host prefix -> (ats, regex extracting the company slug from any URL)
+ATS_HOSTS = {
+    "boards.greenhouse.io/":       ("greenhouse", r"boards(?:-api)?\.greenhouse\.io/(?:v1/boards/|embed/job_board\?for=)?([A-Za-z0-9_-]+)"),
+    "job-boards.greenhouse.io/":   ("greenhouse", r"job-boards\.greenhouse\.io/([A-Za-z0-9_-]+)"),
+    "jobs.lever.co/":              ("lever",      r"jobs\.lever\.co/([A-Za-z0-9][A-Za-z0-9_.-]*)"),
+    "jobs.eu.lever.co/":           ("lever_eu",   r"jobs\.eu\.lever\.co/([A-Za-z0-9][A-Za-z0-9_.-]*)"),
+    "jobs.ashbyhq.com/":           ("ashby",      r"jobs\.ashbyhq\.com/([A-Za-z0-9][A-Za-z0-9_.-]*)"),
+    "apply.workable.com/":         ("workable",   r"apply\.workable\.com/([A-Za-z0-9][A-Za-z0-9_-]*)"),
+    "jobs.smartrecruiters.com/":   ("smartrecruiters", r"jobs\.smartrecruiters\.com/([A-Za-z0-9][A-Za-z0-9_-]*)"),
+    "recruitee.com":               ("recruitee",  r"https?://([A-Za-z0-9][A-Za-z0-9-]*)\.recruitee\.com"),
 }
-SLUG_BLOCKLIST = {"embed", "api", "v1", "jobs", "careers", "static", "assets", "j", "o", "search", "privacy"}
+SLUG_BLOCKLIST = {"embed", "api", "v1", "jobs", "careers", "static", "assets", "j", "o", "search", "privacy",
+                  "www", "app", "admin", "login", "signin", "oneclick", "boards", "job_board", "robots.txt",
+                  "favicon.ico", "sitemap.xml", "includes", "candidate", "apply", "career", "careers-home"}
 
 
-def latest_cc_indexes(n=2):
-    info = get_json("https://index.commoncrawl.org/collinfo.json") or []
-    return [c["cdx-api"] for c in info[:n]]  # newest first
+def clean_slug(s: str) -> str | None:
+    s = s.strip("/.").lower()
+    if (2 <= len(s) <= 50 and s not in SLUG_BLOCKLIST and not re.fullmatch(r"[0-9a-f-]{20,}", s)
+            and not s.isdigit() and not re.search(r"\.(js|css|png|svg|ico|txt|xml|json)$", s)):
+        return s
+    return None
 
 
-def cc_slugs(cdx_api: str, pattern: str, regex: str, max_pages=25, deadline=None):
-    slugs = set()
-    meta = get_json(cdx_api, params={"url": pattern, "showNumPages": "true", "output": "json"})
-    pages = min(int((meta or {}).get("pages", 1)), max_pages)
+def slugs_in_text(text: str) -> set[str]:
+    """Every 'ats:slug' referenced anywhere in a blob of text (job URLs, descriptions, pages)."""
+    out = set()
+    for ats, rx in ATS_HOSTS.values():
+        for m in re.finditer(rx, text or ""):
+            s = clean_slug(m.group(1))
+            if s:
+                out.add(f"{ats}:{s}")
+    return out
+
+
+def wayback_slugs(prefix: str, deadline: float) -> set[str]:
+    """Internet Archive CDX index: every archived URL under an ATS host since 2025."""
+    api = "https://web.archive.org/cdx/search/cdx"
+    match = "domain" if prefix == "recruitee.com" else "prefix"
+    base = {"url": prefix, "matchType": match, "fl": "original", "from": "2025", "filter": "statuscode:200"}
+    try:
+        pages = int(session.get(api, params={**base, "showNumPages": "true"}, timeout=60).text.strip() or 1)
+    except Exception:
+        pages = 1
+    found = set()
     for p in range(pages):
-        if deadline and time.time() > deadline:
+        if time.time() > deadline:
             break
-        try:
-            r = session.get(cdx_api, params={"url": pattern, "output": "json", "fl": "url", "page": p},
-                            timeout=60)
-        except requests.RequestException:
-            continue
-        for line in r.text.splitlines():
+        for attempt in range(4):
             try:
-                u = json.loads(line)["url"]
-            except Exception:
-                continue
-            m = re.search(regex, u)
-            if m:
-                s = m.group(1).strip("/").lower()
-                if s and s not in SLUG_BLOCKLIST and len(s) > 1:
-                    slugs.add(s)
-        time.sleep(1)
-    return slugs
+                r = session.get(api, params={**base, "page": p}, timeout=120)
+                if r.status_code == 200:
+                    found |= slugs_in_text(r.text)
+                    break
+                time.sleep(10 * (attempt + 1))  # 429/503: back off
+            except requests.RequestException:
+                time.sleep(10 * (attempt + 1))
+        time.sleep(2)
+    return found
+
+
+def commoncrawl_slugs(prefix: str, deadline: float) -> set[str]:
+    """Common Crawl index (often overloaded, so it is a bonus source with heavy backoff)."""
+    info = get_json("https://index.commoncrawl.org/collinfo.json") or []
+    if not info:
+        return set()
+    api = info[0]["cdx-api"]
+    pattern = "*.recruitee.com" if prefix == "recruitee.com" else prefix + "*"
+    meta = get_json(api, params={"url": pattern, "showNumPages": "true", "output": "json"}) or {}
+    found = set()
+    for p in range(int(meta.get("pages", 1))):
+        if time.time() > deadline:
+            break
+        for attempt in range(4):
+            try:
+                r = session.get(api, params={"url": pattern, "output": "json", "fl": "url", "page": p}, timeout=90)
+                if r.status_code == 200:
+                    found |= slugs_in_text(r.text)
+                    break
+            except requests.RequestException:
+                pass
+            time.sleep(15 * (attempt + 1))
+        time.sleep(3)
+    return found
+
+
+def save_companies(new: set[str]) -> int:
+    existing = set(COMPANIES_FILE.read_text().split()) if COMPANIES_FILE.exists() else set()
+    dead = set(Path("dead.txt").read_text().split()) if Path("dead.txt").exists() else set()
+    allc = sorted((existing | new) - dead)
+    COMPANIES_FILE.write_text("\n".join(allc) + "\n")
+    return len(allc) - len(existing)
 
 
 def discover():
-    existing = set(COMPANIES_FILE.read_text().split()) if COMPANIES_FILE.exists() else set()
-    found = set()
     budget = int(os.environ.get("DISCOVER_MINUTES", "60")) * 60
     deadline = time.time() + budget
-    apis = latest_cc_indexes()
-    combos = [(a, pat) for a in apis for pat in ATS_PATTERNS]
-    for i, (api, pattern) in enumerate(combos):
-        ats, rx = ATS_PATTERNS[pattern]
-        # share the remaining time fairly so every ATS gets covered
-        remaining = deadline - time.time()
-        if remaining <= 0:
-            break
-        s = cc_slugs(api, pattern, rx, deadline=time.time() + remaining / (len(combos) - i))
-        print(f"{api.split('/')[-1]:<30} {pattern:<28} {len(s):>6} slugs", file=sys.stderr)
-        found |= {f"{ats}:{x}" for x in s}
-    allc = sorted(existing | found)
-    COMPANIES_FILE.write_text("\n".join(allc) + "\n")
-    print(f"companies.txt now has {len(allc)} entries (+{len(allc) - len(existing)} new)")
+    found = set()
+    prefixes = list(ATS_HOSTS)
+    for source, fn, share in (("wayback", wayback_slugs, 0.7), ("commoncrawl", commoncrawl_slugs, 1.0)):
+        stage_end = time.time() + (deadline - time.time()) * share
+        for i, prefix in enumerate(prefixes):
+            remaining = stage_end - time.time()
+            if remaining <= 0:
+                break
+            s = fn(prefix, time.time() + remaining / (len(prefixes) - i))
+            print(f"{source:<12} {prefix:<28} {len(s):>6} slugs", file=sys.stderr)
+            found |= s
+    added = save_companies(found)
+    print(f"discovered {len(found)} boards; companies.txt +{added} new")
 
 
 # ---------------------------------------------------------------------------
@@ -349,12 +398,22 @@ AGGREGATORS = [fetch_remotive, fetch_remoteok, fetch_himalayas, fetch_jobicy, fe
 # ---------------------------------------------------------------------------
 # 4. CLASSIFICATION
 # ---------------------------------------------------------------------------
-GEO_OPEN = [
+GEO_OPEN = [  # used on the location field and title
     r"\bworld\s?wide\b", r"\banywhere\b", r"\bglobal(ly)?\b", r"\bany (time ?zone|country|location)\b",
-    r"\bfully distributed\b", r"\bremote[- ]first\b.*\b(countries|global)", r"\binternational\b",
+    r"\binternational\b", r"\bremote\s*[-–(,/]?\s*(world|earth)\b",
+]
+GEO_OPEN_BODY = [  # stronger phrases needed inside a description ("global company" is not enough)
+    r"\bwork(ing)? from anywhere\b", r"\banywhere in the world\b", r"\bremote[- ]worldwide\b",
+    r"\bworldwide remote\b", r"\bfrom any country\b", r"\bany time ?zone\b", r"\bregardless of (your )?location\b",
+    r"\bhir(e|ing) (talent |people |engineers )?(globally|worldwide|internationally|anywhere)\b",
+    r"\bopen to (candidates|applicants) (worldwide|globally|from anywhere)\b", r"\b100% remote,? (worldwide|global)\b",
 ]
 GEO_REGION = [r"\bapac\b", r"\basia\b", r"\bindia\b", r"\bist\b", r"utc ?\+ ?5:?30", r"gmt ?\+ ?5:?30",
-              r"\bsouth asia\b", r"\bemea\b", r"\bbengaluru|bangalore|hyderabad|pune|mumbai|delhi|chennai|gurgaon|noida\b"]
+              r"\bsouth asia\b", r"\basia[- ]pacific\b",
+              r"\b(bengaluru|bangalore|hyderabad|pune|mumbai|delhi|chennai|gurgaon|gurugram|noida)\b"]
+GEO_REGION_BODY = [r"\bapac\b", r"\basia[- ]pacific\b", r"utc ?\+ ?5:?30", r"gmt ?\+ ?5:?30",
+                   r"\b(based|located|reside|residing|candidates) in india\b", r"\bindia[- ]based\b",
+                   r"\b(including|such as|e\.g\.,?) [^.]{0,40}\bindia\b", r"\bist (hours|time ?zone)\b"]
 GEO_BLOCK = [
     r"\b(us|u\.s\.|usa|united states|north america|canada|uk|europe|eu|latam|latin america)[- ]?(only|based)\b",
     r"\bonly (open to|hiring in|accepting) (candidates|applicants)?\s*(in|from)? ?(the )?(us|u\.s\.|usa|united states|canada|uk|eu|europe)",
@@ -390,8 +449,8 @@ def classify(job: Job) -> Job:
         job.geo, job.pay, job.score, job.reasons = "onsite", "", -10, ["not remote"]
         return job
 
-    open_hits = _any(GEO_OPEN, head) or _any(GEO_OPEN, body)
-    region_hits = _any(GEO_REGION, head) or _any(GEO_REGION, body)
+    open_hits = _any(GEO_OPEN_BODY, body)
+    region_hits = _any(GEO_REGION_BODY, body)
     block_loc = _any(GEO_BLOCK, head)
     block_body = _any(GEO_BLOCK, body)
 
@@ -459,12 +518,18 @@ def scrape(args):
             tasks.append((ATS_FETCHERS[ats], slug))
     tasks += [(f, None) for f in AGGREGATORS]
 
+    dead = set()
+
     def run(fn, slug):
+        _local.status = None
         try:
-            return list(fn(slug) if slug is not None else fn())
+            out = list(fn(slug) if slug is not None else fn())
         except Exception as e:  # one broken board never kills the run
             print(f"  ! {fn.__name__}({slug}): {e}", file=sys.stderr)
             return []
+        if slug is not None and not out and _local.status == 404:
+            dead.add(f"{fn.__name__.replace('fetch_', '')}:{slug}")
+        return out
 
     jobs: list[Job] = []
     with ThreadPoolExecutor(max_workers=args.workers) as ex:
@@ -473,6 +538,16 @@ def scrape(args):
             jobs.extend(f.result())
             if i % 200 == 0:
                 print(f"  {i}/{len(futs)} sources, {len(jobs)} jobs", file=sys.stderr)
+
+    # snowball discovery: every ATS board linked from any job we saw joins the list
+    linked = set()
+    for j in jobs:
+        linked |= slugs_in_text(j.url + " " + j.description[:5000])
+    if dead:
+        with Path("dead.txt").open("a") as f:
+            f.write("\n".join(sorted(dead)) + "\n")
+    added = save_companies(linked)
+    print(f"  {len(dead)} dead boards retired, {added} new boards found in job links", file=sys.stderr)
 
     if kw:
         jobs = [j for j in jobs if any(k in j.title.lower() for k in kw)]
