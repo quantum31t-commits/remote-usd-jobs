@@ -90,6 +90,7 @@ class Job:
     remote_flag: bool | None = None       # structured remote marker, if the source has one
     salary_currency: str = ""             # structured currency, if the source has one
     salary_text: str = ""
+    ext_id: str = ""                      # the source's own job id (for detail lookups)
     emp_type: str = ""                    # raw employment type from the source, normalized in classify()
     posted: str = ""
     # filled by classify()
@@ -224,7 +225,7 @@ def discover():
 def fetch_greenhouse(slug):
     d = get_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", params={"content": "true"})
     for j in (d or {}).get("jobs", []):
-        yield Job("greenhouse", slug, j.get("title", ""), j.get("absolute_url", ""),
+        yield Job("greenhouse", slug, j.get("title", ""), j.get("absolute_url", ""), ext_id=str(j.get("id", "")),
                   location=(j.get("location") or {}).get("name", ""),
                   description=strip_html(j.get("content")), posted=j.get("updated_at", ""))
 
@@ -235,13 +236,14 @@ def _lever(slug, host):
         cat = j.get("categories") or {}
         locs = cat.get("allLocations") or [cat.get("location", "")]
         sr = j.get("salaryRange") or {}
-        desc = " ".join([j.get("descriptionPlain", ""), j.get("additionalPlain", "")] +
+        desc = " ".join([j.get("salaryDescriptionPlain", "") or "", j.get("descriptionPlain", ""), j.get("additionalPlain", "")] +
                         [strip_html(l.get("content")) + " " + l.get("text", "") for l in j.get("lists", [])])
         yield Job("lever", slug, j.get("text", ""), j.get("hostedUrl", ""), emp_type=cat.get("commitment") or "",
                   location=" / ".join(filter(None, locs)), description=desc,
                   remote_flag=(j.get("workplaceType") == "remote") if j.get("workplaceType") else None,
                   salary_currency=sr.get("currency", "") or "",
-                  salary_text=f"{sr.get('min','')}-{sr.get('max','')} {sr.get('currency','')} {sr.get('interval','')}" if sr else "",
+                  salary_text=(fmt_pay(sr.get("min"), sr.get("max"), interval_word(sr.get("interval"))) if sr and (sr.get("currency") or "USD") == "USD"
+                               else extract_salary(j.get("salaryDescriptionPlain") or "")[0] or ""),
                   posted=str(j.get("createdAt", "")))
 
 
@@ -255,15 +257,20 @@ def fetch_ashby(slug):
         if j.get("isListed") is False:
             continue
         comp = j.get("compensation") or {}
-        cur = ""
+        cur, sal = "", ""
         for c in comp.get("summaryComponents", []) or []:
-            cur = c.get("currencyCode") or cur
+            if (c.get("compensationType") or "Salary") in ("Salary", "Hourly") and c.get("minValue"):
+                cur = c.get("currencyCode") or cur
+                if cur == "USD":
+                    sal = fmt_pay(c.get("minValue"), c.get("maxValue"), interval_word(c.get("interval") or ""))
+        if not sal and comp.get("compensationTierSummary"):
+            sal = extract_salary(comp["compensationTierSummary"])[0] or ""
         locs = [j.get("location", "")] + [s.get("location", "") for s in j.get("secondaryLocations", []) or []]
         yield Job("ashby", slug, j.get("title", ""), j.get("jobUrl", ""), emp_type=j.get("employmentType") or "",
                   location=" / ".join(filter(None, locs)),
                   description=j.get("descriptionPlain") or strip_html(j.get("descriptionHtml")),
                   remote_flag=j.get("isRemote"), salary_currency=cur,
-                  salary_text=comp.get("compensationTierSummary") or "", posted=j.get("publishedAt", ""))
+                  salary_text=sal, posted=j.get("publishedAt", ""))
 
 
 def fetch_workable(slug):
@@ -323,13 +330,14 @@ def fetch_remotive():
     for j in (d or {}).get("jobs", []):
         yield Job("remotive", j.get("company_name", ""), j.get("title", ""), j.get("url", ""), emp_type=j.get("job_type") or "",
                   location=j.get("candidate_required_location", ""), description=strip_html(j.get("description")),
-                  remote_flag=True, salary_text=j.get("salary", ""), posted=j.get("publication_date", ""))
+                  remote_flag=True, salary_text=extract_salary("salary " + (j.get("salary") or ""))[0] or "",
+                  posted=j.get("publication_date", ""))
 
 
 def fetch_remoteok():
     d = get_json("https://remoteok.com/api")
     for j in (d or [])[1:]:
-        sal = f"{j.get('salary_min','')}-{j.get('salary_max','')}" if j.get("salary_min") else ""
+        sal = fmt_pay(j.get("salary_min"), j.get("salary_max"), "yr") if j.get("salary_min") else ""
         yield Job("remoteok", j.get("company", ""), j.get("position", ""), j.get("url", ""), emp_type=" ".join(j.get("tags") or []),
                   location=j.get("location", ""), description=strip_html(j.get("description")),
                   remote_flag=True, salary_currency="USD" if sal else "", salary_text=sal, posted=j.get("date", ""))
@@ -347,7 +355,7 @@ def fetch_himalayas(max_pages=60):
                       location=", ".join(j.get("locationRestrictions") or []) or "Worldwide",
                       description=strip_html(j.get("description")), remote_flag=True,
                       salary_currency=j.get("currency") or "",
-                      salary_text=f"{j.get('minSalary','')}-{j.get('maxSalary','')}" if j.get("minSalary") else "",
+                      salary_text=fmt_pay(j.get("minSalary"), j.get("maxSalary")) if j.get("minSalary") and (j.get("currency") or "USD") == "USD" else "",
                       posted=str(j.get("pubDate", "")))
         time.sleep(1)
 
@@ -358,7 +366,7 @@ def fetch_jobicy():
         yield Job("jobicy", j.get("companyName", ""), j.get("jobTitle", ""), j.get("url", ""), emp_type=" ".join(j.get("jobType") or []) if isinstance(j.get("jobType"), list) else str(j.get("jobType") or ""),
                   location=j.get("jobGeo", ""), description=strip_html(j.get("jobDescription")),
                   remote_flag=True, salary_currency=j.get("salaryCurrency") or "",
-                  salary_text=f"{j.get('annualSalaryMin','')}-{j.get('annualSalaryMax','')}" if j.get("annualSalaryMin") else "",
+                  salary_text=fmt_pay(j.get("annualSalaryMin"), j.get("annualSalaryMax"), "yr") if j.get("annualSalaryMin") and (j.get("salaryCurrency") or "USD") == "USD" else "",
                   posted=j.get("pubDate", ""))
 
 
@@ -438,20 +446,29 @@ INDIA_ENTITY = [r"\bprivate limited\b", r"\bpvt\.? ltd\b", r"\bindia office\b", 
 
 
 # --- salary extraction -------------------------------------------------------
+# Tuned on real postings from Greenhouse, Lever, Ashby, Remotive, RemoteOK, Jobicy, WWR, HN and Himalayas.
 _NUM = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?([kK])?"
-_CUR = r"(?:US\s?\$|USD\s?\$?|\$)"
+_CUR = r"(?:US\s?\$|USD\s?\$?|(?<![A-Za-z])\$)"          # "$", "US$", "USD" - but not "CA$", "A$", "NZ$"
 _DASH = r"\s*(?:-|–|—|to|and)\s*"
+_NOT_OTHER = r"(?![\dkK])(?![.,]\d)(?!\s?[mMbB](?:n|illion)?\b)(?!\s*\+?\s*(?:CAD|AUD|EUR|GBP|NZD|SGD|CHF|INR)\b)"
 _PERIOD = r"(?:\s*(?:/|per|an|a)\s*(?P<per>year|yr|annum|hour|hr|month|mo|week|wk)\b|\s+(?P<per2>annually|yearly|hourly|monthly))?"
-SAL_RANGE = re.compile(_CUR + r"\s?" + _NUM + _DASH + _CUR + r"?\s?" + _NUM + r"(?!\s?[mMbB]\b)(?:\s?USD)?" + _PERIOD)
+SAL_RANGE = re.compile(_CUR + r"\s?" + _NUM + _DASH + _CUR + r"?\s?" + _NUM + _NOT_OTHER + r"(?:\s?USD)?" + _PERIOD)
 SAL_RANGE_SUFFIX = re.compile(_NUM + _DASH + _NUM + r"\s?(?:USD|US\$)" + _PERIOD)
-SAL_SINGLE = re.compile(_CUR + r"\s?" + _NUM + r"(?!\s?[mMbB]\b)(?![\d,])(?:\s?USD)?" + _PERIOD)
-PAY_WORDS = re.compile(r"salary|compensation|\bpay\b|pay range|base|\bote\b|rate|per year|per hour|annual|wage|earn|package|ctc", re.I)
+SAL_SINGLE = re.compile(_CUR + r"\s?" + _NUM + _NOT_OTHER + r"(?![\d,])(?:\s?USD)?" + _PERIOD)
+PAY_WORDS = re.compile(r"salary|compensation|\bpay\b|pay range|base|\bote\b|on-target|hiring range|\brate\b|per year|per hour|"
+                       r"annual|wage|earn|package|ctc|\brange\b", re.I)
+# words that, right next to an amount, mean it is not pay ("$781M in funding", "$500 home office setup")
 NOT_PAY = re.compile(r"raised|funding|series [a-e]\b|valuation|revenue|\barr\b|investor|stipend|allowance|budget|reimburs|"
-                     r"bonus|grant|credit|gift|donat|million|billion|customers|spend|budget|learning|wellness|coworking|"
-                     r"home office|401|insurance|referral", re.I)
-US_RANGE = re.compile(r"united states|\bu\.?s\.?\b(?:-based| based| only| candidates| employees| locations?)|california|new york|"
-                      r"colorado|washington|nyc|san francisco|seattle|zone [a-c]\b|geographic|us pay|u\.s\. pay|"
-                      r"(?:in|for) the (?:us|u\.s\.)\b", re.I)
+                     r"bonus|grant|credit|gift|donat|million|billion|customers|spend|learning|wellness|coworking|"
+                     r"home office|office setup|set ?up|internet|phone|401|insurance|referral|per task|per article|"
+                     r"per word|words|commission|guaranteed minimum|transaction|volume|assets|contract value|deal|lifetime|coverage|"
+                     r"\bhra\b|match|per employee|in annualized|annualized spend", re.I)
+# a non-pay word that leads straight into the amount: "raised $50M", "stipend of $500", "budget of up to $1,000"
+NOT_PAY_BEFORE = re.compile(r"(raised|valued at|valuation of|worth|revenue of|(funding|stipend|allowance|budget|bonus|credit|"
+                            r"grant|gift|referral|reimbursement)( of)?( up to)?)\s*\(?\s*$", re.I)
+US_RANGE = re.compile(r"united states|\bu\.?s\.?\b(?:-based| based| only| candidates| employees| locations?| base)|california|"
+                      r"new york|colorado|washington|nyc|san francisco|bay area|seattle|los angeles|zone [1-3a-c]\b|"
+                      r"geographic|us pay|u\.s\. pay|(?:in|for) the (?:us|u\.s\.)\b", re.I)
 
 
 def _amt(num: str, k: str | None) -> float:
@@ -479,16 +496,48 @@ def _fmt(v: float) -> str:
     return f"${v:g}"
 
 
+def fmt_pay(lo, hi=None, per: str = "") -> str:
+    """Uniform salary text from structured numbers: fmt_pay(135000, 165000) -> '$135k–$165k/yr'."""
+    try:
+        lo = float(lo or 0); hi = float(hi or 0)
+    except (TypeError, ValueError):
+        return ""
+    if lo <= 0 and hi <= 0:
+        return ""
+    if lo <= 0 or hi <= 0:
+        lo = hi = max(lo, hi)
+    lo, hi = min(lo, hi), max(lo, hi)
+    per = per or ("hr" if hi < 500 else "month" if hi < 20000 else "yr")
+    return (_fmt(lo) if lo == hi else f"{_fmt(lo)}–{_fmt(hi)}") + f"/{per}"
+
+
+def interval_word(s: str) -> str:
+    s = (s or "").lower()
+    return "hr" if "hour" in s else "month" if "month" in s else "week" if "week" in s else "yr" if s else ""
+
+
+def _tidy(text: str) -> str:
+    if "\u00e2\u0080" in text or "\u00e2" in text:                 # UTF-8 read as Latin-1 ("â" for "–")
+        try:
+            text = text.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            text = text.replace("\u00e2\u0080\u0093", "–").replace("\u00e2\u0080\u0094", "—").replace(" \u00e2 ", " – ")
+    text = re.sub(r"(\d),\s(\d{3})\b", r"\1,\2", text)        # "$ 116, 994" -> "$ 116,994"
+    return re.sub(r"\$\s+(?=\d)", "$", text)
+
+
 def extract_salary(text: str):
     """Best USD pay figure in a description -> (text like '$120k–$160k/yr', is_us_range) or (None, False)."""
     if not text:
         return None, False
+    text = _tidy(text)
     cands = []
     for rx, kind in ((SAL_RANGE, "range"), (SAL_RANGE_SUFFIX, "range"), (SAL_SINGLE, "single")):
         for m in rx.finditer(text):
-            ctx = text[max(0, m.start() - 160): m.end() + 60]
-            near = text[max(0, m.start() - 30): m.end() + 25]
-            if NOT_PAY.search(near) and not PAY_WORDS.search(text[max(0, m.start() - 15): m.start()]):
+            before = text[max(0, m.start() - 90): m.start()]
+            # an amount right next to a non-pay word is not pay ("raised $50M", "$500 home office setup")
+            after = text[m.end(): m.end() + 22].split("$")[0]     # stop at the next amount
+            if NOT_PAY_BEFORE.search(text[max(0, m.start() - 40): m.start()]) or NOT_PAY.search(after):
                 continue
             g = m.groups()
             if kind == "range":
@@ -498,16 +547,24 @@ def extract_salary(text: str):
             else:
                 lo = hi = _amt(g[0], g[1])
             per = _period(m)
+            explicit = bool(per)
             if not per:
                 per = "hr" if hi < 500 else "month" if hi < 20000 else "yr"
             ok_size = {"hr": (8, 500), "week": (200, 10000), "month": (800, 60000), "yr": (12000, 1500000)}[per]
             if not (ok_size[0] <= lo <= hi <= ok_size[1] and hi <= lo * 4):
                 continue
-            if kind == "single" and not (_period(m) or PAY_WORDS.search(text[max(0, m.start() - 60): m.end() + 30])):
-                continue
-            if kind == "range" and not (PAY_WORDS.search(ctx) or _period(m)):
+            paywords = PAY_WORDS.search(before + text[m.end(): m.end() + 30])
+            if kind == "single":
+                # a lone amount needs pay words close by and no benefit words in between ("up to $4,000 lifetime")
+                near_before = text[max(0, m.start() - 45): m.start()]
+                pw = [x.end() for x in PAY_WORDS.finditer(near_before)]
+                npw = [x.end() for x in NOT_PAY.finditer(near_before)]
+                if not (explicit or pw) or (npw and (not pw or npw[-1] > pw[-1])):
+                    continue
+            if kind == "range" and not (paywords or explicit or (g[1] or lo >= 20000)):
                 continue
             txt = (_fmt(lo) if lo == hi else f"{_fmt(lo)}–{_fmt(hi)}") + f"/{per}"
+            ctx = text[max(0, m.start() - 220): m.end() + 60]
             cands.append((0 if kind == "range" else 1, m.start(), txt, bool(US_RANGE.search(ctx))))
     if not cands:
         return None, False
@@ -590,6 +647,7 @@ def classify(job: Job) -> Job:
 
     # pay
     usd_struct = job.salary_currency.upper() == "USD"
+    other_cur = job.salary_currency.upper() not in ("", "USD", "INR")
     inr = _any(PAY_INR, full) or job.salary_currency.upper() == "INR"
     sal, us_range = extract_salary(job.description or "")
     if sal and not job.salary_text.strip(" -"):
@@ -598,6 +656,10 @@ def classify(job: Job) -> Job:
     contract = _any(PAY_CONTRACT, body)
     if inr:
         job.pay, score = "INR", score - 4; r.append("INR/LPA/CTC mentioned")
+    elif other_cur:
+        job.pay, score = "non-USD", score - 2; r.append(f"pay listed in {job.salary_currency.upper()}")
+    elif usd_struct and us_range:
+        job.pay, score = "USD", score + 2; r.append("USD pay range given for US locations (may differ for India)")
     elif usd_struct:
         job.pay, score = "USD", score + 3; r.append("structured USD comp")
     elif usd_text and us_range:
@@ -650,6 +712,29 @@ def title_ok(title: str, kw: list[str], exclude: list[str]) -> bool:
     return not any(re.search(_kw_rx(k) + r"(?![a-z])", t) for k in exclude)
 
 
+def enrich_greenhouse_pay(jobs: list, workers: int = 16):
+    """Greenhouse hides structured pay ranges behind the job detail endpoint (?pay_transparency=true)."""
+    todo = [j for j in jobs if j.source == "greenhouse" and j.ext_id]
+
+    def one(j):
+        d = get_json(f"https://boards-api.greenhouse.io/v1/boards/{j.company}/jobs/{j.ext_id}", params={"pay_transparency": "true"}) or {}
+        ranges = d.get("pay_input_ranges") or []
+        if not ranges:
+            return
+        r0 = ranges[0]
+        cur = (r0.get("currency_type") or "").upper()
+        j.salary_currency = cur
+        if cur == "USD" and r0.get("min_cents"):
+            j.salary_text = fmt_pay(r0["min_cents"] / 100, (r0.get("max_cents") or 0) / 100)
+        # keep the range's own words ("For work locations in the San Francisco Bay Area...") for the US-range check
+        label = strip_html(r0.get("title") or "")
+        j.description = f"Pay range: {label} {j.salary_text} {cur}. " + (j.description or "")
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        list(ex.map(one, todo))
+    print(f"  greenhouse pay ranges checked for {len(todo)} jobs", file=sys.stderr)
+
+
 def scrape(args):
     kw = [k.strip().lower() for k in (args.keywords or "").split(",") if k.strip()]
     exclude = [k.strip().lower() for k in (args.exclude or "").split(",") if k.strip()]
@@ -698,6 +783,7 @@ def scrape(args):
 
     if kw or exclude:
         jobs = [j for j in jobs if title_ok(j.title, kw, exclude)]
+    enrich_greenhouse_pay(jobs, args.workers)
     jobs = [classify(j) for j in jobs]
 
     # de-dupe the same role seen on an ATS and an aggregator (company+title)
