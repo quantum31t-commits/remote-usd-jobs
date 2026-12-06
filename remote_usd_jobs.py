@@ -352,9 +352,20 @@ ATS_FETCHERS = {
 # ---------------------------------------------------------------------------
 # 3. AGGREGATORS + HN
 # ---------------------------------------------------------------------------
+def _unique(seq, key):
+    seen = set()
+    for x in seq:
+        k = key(x)
+        if k and k not in seen:
+            seen.add(k)
+            yield x
+
+
 def fetch_remotive():
-    d = get_json("https://remotive.com/api/remote-jobs")
-    for j in (d or {}).get("jobs", []):
+    feeds = [get_json("https://remotive.com/api/remote-jobs")] + [
+        get_json("https://remotive.com/api/remote-jobs", params={"category": c})
+        for c in ("software-dev", "data", "devops", "ai-ml", "qa")]
+    for j in _unique((j for d in feeds for j in (d or {}).get("jobs", [])), lambda j: j.get("url")):
         yield Job("remotive", j.get("company_name", ""), j.get("title", ""), j.get("url", ""), emp_type=j.get("job_type") or "",
                   location=j.get("candidate_required_location", ""), description=strip_html(j.get("description")),
                   remote_flag=True, salary_text=extract_salary("salary " + (j.get("salary") or ""))[0] or "",
@@ -370,7 +381,7 @@ def fetch_remoteok():
                   remote_flag=True, salary_currency="USD" if sal else "", salary_text=sal, posted=j.get("date", ""))
 
 
-def fetch_himalayas(max_pages=60):
+def fetch_himalayas(max_pages=200):
     for p in range(max_pages):
         d = get_json("https://himalayas.app/jobs/api", params={"limit": 20, "offset": p * 20})
         jobs = (d or {}).get("jobs", [])
@@ -388,8 +399,10 @@ def fetch_himalayas(max_pages=60):
 
 
 def fetch_jobicy():
-    d = get_json("https://jobicy.com/api/v2/remote-jobs", params={"count": 100})
-    for j in (d or {}).get("jobs", []):
+    feeds = [get_json("https://jobicy.com/api/v2/remote-jobs", params={"count": 100})] + [
+        get_json("https://jobicy.com/api/v2/remote-jobs", params={"count": 100, "industry": i})
+        for i in ("dev", "engineering", "data-science", "technical-support")]
+    for j in _unique((j for d in feeds for j in (d or {}).get("jobs", [])), lambda j: j.get("url")):
         yield Job("jobicy", j.get("companyName", ""), j.get("jobTitle", ""), j.get("url", ""), emp_type=" ".join(j.get("jobType") or []) if isinstance(j.get("jobType"), list) else str(j.get("jobType") or ""),
                   location=j.get("jobGeo", ""), description=strip_html(j.get("jobDescription")),
                   remote_flag=True, salary_currency=j.get("salaryCurrency") or "",
@@ -399,17 +412,26 @@ def fetch_jobicy():
 
 def fetch_wwr():
     import xml.etree.ElementTree as ET
-    try:
-        r = session.get("https://weworkremotely.com/remote-jobs.rss", timeout=TIMEOUT)
-        root = ET.fromstring(r.content)
-    except Exception:
-        return
-    for it in root.iter("item"):
-        t = it.findtext("title", "")
-        company, _, title = t.partition(":")
-        yield Job("weworkremotely", company.strip(), title.strip(), it.findtext("link", ""), emp_type=it.findtext("type", "") or "",
-                  location=it.findtext("region", ""), description=strip_html(it.findtext("description")),
-                  remote_flag=True, posted=it.findtext("pubDate", ""))
+    feeds = ["remote-jobs", "categories/remote-programming-jobs", "categories/remote-back-end-programming-jobs",
+             "categories/remote-front-end-programming-jobs", "categories/remote-full-stack-programming-jobs",
+             "categories/remote-devops-sysadmin-jobs"]
+    seen = set()
+    for f in feeds:
+        try:
+            r = session.get(f"https://weworkremotely.com/{f}.rss", timeout=TIMEOUT)
+            root = ET.fromstring(r.content)
+        except Exception:
+            continue
+        for it in root.iter("item"):
+            link = it.findtext("link", "")
+            if not link or link in seen:
+                continue
+            seen.add(link)
+            t = it.findtext("title", "")
+            company, _, title = t.partition(":")
+            yield Job("weworkremotely", company.strip(), title.strip(), link, emp_type=it.findtext("type", "") or "",
+                      location=it.findtext("region", ""), description=strip_html(it.findtext("description")),
+                      remote_flag=True, posted=it.findtext("pubDate", ""))
 
 
 def fetch_hn_whos_hiring():
