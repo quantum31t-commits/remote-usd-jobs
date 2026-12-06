@@ -1,2 +1,4 @@
 jobs.sqlite-journal
 __pycache__/
+.pytest_cache/
+audit.json
