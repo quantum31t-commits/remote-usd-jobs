@@ -414,6 +414,11 @@ GEO_REGION = [r"\bapac\b", r"\basia\b", r"\bindia\b", r"\bist\b", r"utc ?\+ ?5:?
 GEO_REGION_BODY = [r"\bapac\b", r"\basia[- ]pacific\b", r"utc ?\+ ?5:?30", r"gmt ?\+ ?5:?30",
                    r"\b(based|located|reside|residing|candidates) in india\b", r"\bindia[- ]based\b",
                    r"\b(including|such as|e\.g\.,?) [^.]{0,40}\bindia\b", r"\bist (hours|time ?zone)\b"]
+COUNTRIES = [r"\b(united states|usa|canada|mexico|brazil|argentina|colombia|chile|peru|united kingdom|uk|ireland|germany|"
+             r"france|spain|portugal|italy|netherlands|belgium|poland|romania|ukraine|sweden|norway|denmark|finland|"
+             r"switzerland|austria|czech|hungary|greece|turkey|israel|uae|saudi|egypt|nigeria|kenya|south africa|"
+             r"singapore|japan|korea|china|hong kong|taiwan|philippines|vietnam|indonesia|malaysia|thailand|"
+             r"australia|new zealand|pakistan|bangladesh|sri lanka|estonia|latvia|lithuania|serbia|croatia|bulgaria)\b"]
 GEO_BLOCK = [
     r"\b(us|u\.s\.|usa|united states|north america|canada|uk|europe|eu|latam|latin america)[- ]?(only|based)\b",
     r"\bonly (open to|hiring in|accepting) (candidates|applicants)?\s*(in|from)? ?(the )?(us|u\.s\.|usa|united states|canada|uk|eu|europe)",
@@ -431,8 +436,94 @@ PAY_INR = [r"₹", r"\binr\b", r"\blpa\b", r"\blakhs?\b", r"\bctc\b", r"\bper an
 INDIA_ENTITY = [r"\bprivate limited\b", r"\bpvt\.? ltd\b", r"\bindia office\b", r"\bhybrid\b"]
 
 
+# --- salary extraction -------------------------------------------------------
+_NUM = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?([kK])?"
+_CUR = r"(?:US\s?\$|USD\s?\$?|\$)"
+_DASH = r"\s*(?:-|–|—|to|and)\s*"
+_PERIOD = r"(?:\s*(?:/|per|an|a)\s*(?P<per>year|yr|annum|hour|hr|month|mo|week|wk)\b|\s+(?P<per2>annually|yearly|hourly|monthly))?"
+SAL_RANGE = re.compile(_CUR + r"\s?" + _NUM + _DASH + _CUR + r"?\s?" + _NUM + r"(?!\s?[mMbB]\b)(?:\s?USD)?" + _PERIOD)
+SAL_RANGE_SUFFIX = re.compile(_NUM + _DASH + _NUM + r"\s?(?:USD|US\$)" + _PERIOD)
+SAL_SINGLE = re.compile(_CUR + r"\s?" + _NUM + r"(?!\s?[mMbB]\b)(?![\d,])(?:\s?USD)?" + _PERIOD)
+PAY_WORDS = re.compile(r"salary|compensation|\bpay\b|pay range|base|\bote\b|rate|per year|per hour|annual|wage|earn|package|ctc", re.I)
+NOT_PAY = re.compile(r"raised|funding|series [a-e]\b|valuation|revenue|\barr\b|investor|stipend|allowance|budget|reimburs|"
+                     r"bonus|grant|credit|gift|donat|million|billion|customers|spend|budget|learning|wellness|coworking|"
+                     r"home office|401|insurance|referral", re.I)
+US_RANGE = re.compile(r"united states|\bu\.?s\.?\b(?:-based| based| only| candidates| employees| locations?)|california|new york|"
+                      r"colorado|washington|nyc|san francisco|seattle|zone [a-c]\b|geographic|us pay|u\.s\. pay|"
+                      r"(?:in|for) the (?:us|u\.s\.)\b", re.I)
+
+
+def _amt(num: str, k: str | None) -> float:
+    v = float(num.replace(",", ""))
+    return v * 1000 if k else v
+
+
+def _period(m) -> str:
+    p = (m.group("per") or m.group("per2") or "").lower()
+    if not p:
+        return ""
+    if p.startswith("h"):
+        return "hr"
+    if p.startswith("mo"):
+        return "month"
+    if p.startswith("w"):
+        return "week"
+    return "yr"
+
+
+def _fmt(v: float) -> str:
+    if v >= 1000:
+        k = v / 1000
+        return f"${k:.0f}k" if k >= 10 or k == int(k) else f"${k:.1f}k"
+    return f"${v:g}"
+
+
+def extract_salary(text: str):
+    """Best USD pay figure in a description -> (text like '$120k–$160k/yr', is_us_range) or (None, False)."""
+    if not text:
+        return None, False
+    cands = []
+    for rx, kind in ((SAL_RANGE, "range"), (SAL_RANGE_SUFFIX, "range"), (SAL_SINGLE, "single")):
+        for m in rx.finditer(text):
+            ctx = text[max(0, m.start() - 160): m.end() + 60]
+            near = text[max(0, m.start() - 30): m.end() + 25]
+            if NOT_PAY.search(near) and not PAY_WORDS.search(text[max(0, m.start() - 15): m.start()]):
+                continue
+            g = m.groups()
+            if kind == "range":
+                lo, hi = _amt(g[0], g[1]), _amt(g[2], g[3] or g[1])
+                if g[1] and not g[3] and hi < 1000:      # "$120k-160" -> 160k
+                    hi *= 1000
+            else:
+                lo = hi = _amt(g[0], g[1])
+            per = _period(m)
+            if not per:
+                per = "hr" if hi < 500 else "month" if hi < 20000 else "yr"
+            ok_size = {"hr": (8, 500), "week": (200, 10000), "month": (800, 60000), "yr": (12000, 1500000)}[per]
+            if not (ok_size[0] <= lo <= hi <= ok_size[1] and hi <= lo * 4):
+                continue
+            if kind == "single" and not (_period(m) or PAY_WORDS.search(text[max(0, m.start() - 60): m.end() + 30])):
+                continue
+            if kind == "range" and not (PAY_WORDS.search(ctx) or _period(m)):
+                continue
+            txt = (_fmt(lo) if lo == hi else f"{_fmt(lo)}–{_fmt(hi)}") + f"/{per}"
+            cands.append((0 if kind == "range" else 1, m.start(), txt, bool(US_RANGE.search(ctx))))
+    if not cands:
+        return None, False
+    cands.sort()
+    best = cands[0]
+    return best[2], best[3]
+
+
 def _any(pats, text):
     return [p for p in pats if re.search(p, text, flags=re.I)]
+
+
+AI_TITLE = re.compile(r"(?<![a-z])(ai|ml|llms?|genai|gen ai|machine learning|applied ai|deep learning|nlp|agents?|agentic|"
+                      r"generative|prompt|rag|mlops|inference|computer vision|foundation models?)(?![a-z])", re.I)
+AI_BODY = re.compile(r"(?<![a-z])(llms?|large language models?|ai agents?|agentic|rag|retrieval[- ]augmented|fine[- ]tun\w*|"
+                     r"embeddings?|vector (db|database|search)|langchain|llamaindex|openai|anthropic|claude|gpt-?\d?|prompt engineering|"
+                     r"evals?|inference|genai|generative ai)(?![a-z])", re.I)
 
 
 def classify(job: Job) -> Job:
@@ -454,18 +545,21 @@ def classify(job: Job) -> Job:
     block_loc = _any(GEO_BLOCK, head)
     block_body = _any(GEO_BLOCK, body)
 
-    if _any(GEO_OPEN, head):
+    other_country = _any(COUNTRIES, loc)
+    if _any(GEO_OPEN, loc):
         job.geo, score = "worldwide", score + 4; r.append("location says worldwide/anywhere")
     elif _any(GEO_REGION, head):
-        job.geo, score = "region-ok", score + 3; r.append("location names APAC/India/EMEA")
+        job.geo, score = "region-ok", score + 3; r.append("location names APAC/India")
     elif block_loc:
         job.geo, score = "blocked", score - 6; r.append("location restricted: " + block_loc[0])
+    elif other_country:
+        job.geo, score = "likely-blocked", score - 3; r.append("location names another country")
     elif open_hits or region_hits:
         job.geo, score = "body-ok", score + 2; r.append("description mentions worldwide/APAC/India")
     else:
         job.geo, score = "unclear", score + 0; r.append("remote, region not stated")
 
-    if block_body and job.geo not in ("worldwide", "region-ok"):
+    if block_body and job.geo not in ("worldwide", "region-ok", "likely-blocked"):
         score -= 3; r.append("body restriction: " + block_body[0][:40])
         if job.geo == "unclear":
             job.geo = "likely-blocked"
@@ -473,22 +567,33 @@ def classify(job: Job) -> Job:
     # pay
     usd_struct = job.salary_currency.upper() == "USD"
     inr = _any(PAY_INR, full) or job.salary_currency.upper() == "INR"
-    usd_text = _any(PAY_USD, body) or "$" in job.salary_text
+    sal, us_range = extract_salary(job.description or "")
+    if sal and not job.salary_text.strip(" -"):
+        job.salary_text = sal
+    usd_text = bool(sal) or bool(re.search(r"\bpaid in (usd|us dollars)\b", body)) or "$" in job.salary_text
     contract = _any(PAY_CONTRACT, body)
     if inr:
         job.pay, score = "INR", score - 4; r.append("INR/LPA/CTC mentioned")
     elif usd_struct:
         job.pay, score = "USD", score + 3; r.append("structured USD comp")
+    elif usd_text and us_range:
+        job.pay, score = "USD-likely", score + 1; r.append("USD pay range given for US locations (may differ for India)")
     elif usd_text and contract:
-        job.pay, score = "USD-likely", score + 3; r.append("$ amounts + contractor/EOR")
+        job.pay, score = "USD-likely", score + 3; r.append("USD pay in posting + contractor/EOR")
     elif usd_text:
-        job.pay, score = "USD-likely", score + 2; r.append("$ amounts in posting")
+        job.pay, score = "USD-likely", score + 2; r.append("USD pay in posting")
     elif contract:
         job.pay, score = "contractor/EOR", score + 2; r.append("contractor/EOR (often USD)")
     else:
         job.pay = "unknown"
     if _any(INDIA_ENTITY, full) and job.pay != "USD":
         score -= 1; r.append("India entity/hybrid signal (maybe INR)")
+
+    # preference: AI engineering first, then roles building AI products
+    if AI_TITLE.search(job.title):
+        score += 2; r.append("AI engineering role")
+    elif len({m.group(1).lower() for m in AI_BODY.finditer(body)}) >= 3:
+        score += 1; r.append("works on AI/LLM products")
 
     job.score, job.reasons = score, r
     return job
