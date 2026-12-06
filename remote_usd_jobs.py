@@ -504,8 +504,25 @@ def db():
     return con
 
 
+DEFAULT_EXCLUDE = "manager,director,head of,vp,vice president,chief,cto,cio,ciso,svp,evp"
+
+
+def _kw_rx(k: str) -> str:
+    # short words must stand alone ("ai" must not match "paid"); longer ones may continue ("engineer" -> "engineering")
+    tail = r"(?![a-z])" if len(k) <= 3 else ""
+    return r"(?<![a-z])" + re.escape(k) + tail
+
+
+def title_ok(title: str, kw: list[str], exclude: list[str]) -> bool:
+    t = title.lower()
+    if kw and not any(re.search(_kw_rx(k), t) for k in kw):
+        return False
+    return not any(re.search(_kw_rx(k) + r"(?![a-z])", t) for k in exclude)
+
+
 def scrape(args):
     kw = [k.strip().lower() for k in (args.keywords or "").split(",") if k.strip()]
+    exclude = [k.strip().lower() for k in (args.exclude or "").split(",") if k.strip()]
     companies = [l.strip() for l in COMPANIES_FILE.read_text().splitlines() if ":" in l] if COMPANIES_FILE.exists() else []
     if args.limit:
         companies = companies[: args.limit]
@@ -549,8 +566,8 @@ def scrape(args):
     added = save_companies(linked)
     print(f"  {len(dead)} dead boards retired, {added} new boards found in job links", file=sys.stderr)
 
-    if kw:
-        jobs = [j for j in jobs if any(k in j.title.lower() for k in kw)]
+    if kw or exclude:
+        jobs = [j for j in jobs if title_ok(j.title, kw, exclude)]
     jobs = [classify(j) for j in jobs]
 
     # de-dupe the same role seen on an ATS and an aggregator (company+title)
@@ -606,6 +623,7 @@ def main():
     sub.add_parser("discover")
     s = sub.add_parser("scrape")
     s.add_argument("--keywords", help="comma-separated title keywords, e.g. 'engineer,product,data'")
+    s.add_argument("--exclude", default=DEFAULT_EXCLUDE, help="comma-separated title words to drop (default: managerial roles)")
     s.add_argument("--min-score", type=int, default=3)
     s.add_argument("--workers", type=int, default=16)
     s.add_argument("--limit", type=int, help="only first N companies (for testing)")
