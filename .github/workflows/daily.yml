@@ -27,7 +27,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install requests
+      - run: pip install requests pytest
+
+      # rules are covered by tests built from real postings; a failing rule stops the run before it publishes bad data
+      - name: Test classification rules
+        run: python -m pytest -q tests
 
       # Refresh the company list from Common Crawl on Sundays, or on the very first run
       - name: Discover companies
@@ -38,7 +42,7 @@ jobs:
           fi
 
       - name: Scrape and classify
-        run: python remote_usd_jobs.py scrape --workers 32 --min-score ${{ vars.MIN_SCORE || 2 }} --keywords "${{ vars.KEYWORDS || 'engineer,developer,software,swe,sde,full stack,fullstack,backend,frontend,ai ,ai/,llm,genai,generative,machine learning,ml ,applied ai,agent,prompt' }}"
+        run: python remote_usd_jobs.py scrape --workers 32 --max-minutes 150 --min-score ${{ vars.MIN_SCORE || 2 }} --keywords "${{ vars.KEYWORDS || 'engineer,developer,software,swe,sde,full stack,fullstack,backend,frontend,ai,ai/,llm,genai,generative,machine learning,ml,applied ai,agent,prompt' }}"
 
       - name: Commit results
         run: |

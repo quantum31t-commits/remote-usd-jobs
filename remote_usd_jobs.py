@@ -70,6 +70,16 @@ def get_json(url, **kw):
     return None
 
 
+def fix_text(s: str) -> str:
+    """Repair UTF-8 that was decoded as Latin-1 somewhere upstream ("â" in place of "–", "Ã©" for "é")."""
+    if s and ("\u00e2\u0080" in s or "\u00c3" in s):
+        try:
+            return s.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            return s.replace("\u00e2\u0080\u0093", "–").replace("\u00e2\u0080\u0094", "—").replace("\u00e2\u0080\u0099", "’")
+    return s
+
+
 def strip_html(s: str | None) -> str:
     if not s:
         return ""
@@ -98,6 +108,10 @@ class Job:
     pay: str = ""
     score: int = 0
     reasons: list = field(default_factory=list)
+
+    def __post_init__(self):
+        for f in ("title", "company", "location", "description"):
+            setattr(self, f, fix_text(getattr(self, f) or ""))
 
     @property
     def key(self):
