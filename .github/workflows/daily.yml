@@ -27,11 +27,11 @@ jobs:
       - name: Discover companies
         run: |
           if [ "$(wc -l < companies.txt)" -lt 1000 ] || [ "$(date -u +%a)" = "Sun" ]; then
-            python remote_usd_jobs.py discover
+            DISCOVER_MINUTES=60 python remote_usd_jobs.py discover
           fi
 
       - name: Scrape and classify
-        run: python remote_usd_jobs.py scrape --min-score ${{ vars.MIN_SCORE || 2 }} --keywords "${{ vars.KEYWORDS || 'engineer,developer,software,swe,sde,full stack,fullstack,backend,frontend,ai ,ai/,llm,genai,generative,machine learning,ml ,applied ai,agent,prompt' }}"
+        run: python remote_usd_jobs.py scrape --workers 32 --min-score ${{ vars.MIN_SCORE || 2 }} --keywords "${{ vars.KEYWORDS || 'engineer,developer,software,swe,sde,full stack,fullstack,backend,frontend,ai ,ai/,llm,genai,generative,machine learning,ml ,applied ai,agent,prompt' }}"
 
       - name: Commit results
         run: |

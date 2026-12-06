@@ -30,6 +30,7 @@ import argparse
 import csv
 import html
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -117,14 +118,16 @@ SLUG_BLOCKLIST = {"embed", "api", "v1", "jobs", "careers", "static", "assets", "
 
 def latest_cc_indexes(n=2):
     info = get_json("https://index.commoncrawl.org/collinfo.json") or []
-    return [c["cdx-api"] for c in info[:n]]
+    return [c["cdx-api"] for c in info[:n]]  # newest first
 
 
-def cc_slugs(cdx_api: str, pattern: str, regex: str, max_pages=50):
+def cc_slugs(cdx_api: str, pattern: str, regex: str, max_pages=25, deadline=None):
     slugs = set()
     meta = get_json(cdx_api, params={"url": pattern, "showNumPages": "true", "output": "json"})
     pages = min(int((meta or {}).get("pages", 1)), max_pages)
     for p in range(pages):
+        if deadline and time.time() > deadline:
+            break
         try:
             r = session.get(cdx_api, params={"url": pattern, "output": "json", "fl": "url", "page": p},
                             timeout=60)
@@ -147,11 +150,19 @@ def cc_slugs(cdx_api: str, pattern: str, regex: str, max_pages=50):
 def discover():
     existing = set(COMPANIES_FILE.read_text().split()) if COMPANIES_FILE.exists() else set()
     found = set()
-    for api in latest_cc_indexes():
-        for pattern, (ats, rx) in ATS_PATTERNS.items():
-            s = cc_slugs(api, pattern, rx)
-            print(f"{api.split('/')[-1]:<30} {pattern:<28} {len(s):>6} slugs", file=sys.stderr)
-            found |= {f"{ats}:{x}" for x in s}
+    budget = int(os.environ.get("DISCOVER_MINUTES", "60")) * 60
+    deadline = time.time() + budget
+    apis = latest_cc_indexes()
+    combos = [(a, pat) for a in apis for pat in ATS_PATTERNS]
+    for i, (api, pattern) in enumerate(combos):
+        ats, rx = ATS_PATTERNS[pattern]
+        # share the remaining time fairly so every ATS gets covered
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            break
+        s = cc_slugs(api, pattern, rx, deadline=time.time() + remaining / (len(combos) - i))
+        print(f"{api.split('/')[-1]:<30} {pattern:<28} {len(s):>6} slugs", file=sys.stderr)
+        found |= {f"{ats}:{x}" for x in s}
     allc = sorted(existing | found)
     COMPANIES_FILE.write_text("\n".join(allc) + "\n")
     print(f"companies.txt now has {len(allc)} entries (+{len(allc) - len(existing)} new)")
