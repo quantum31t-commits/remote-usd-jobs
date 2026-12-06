@@ -212,7 +212,7 @@ def save_companies(new: set[str]) -> int:
     dead = set(Path("dead.txt").read_text().split()) if Path("dead.txt").exists() else set()
     allc = sorted((existing | new) - dead)
     COMPANIES_FILE.write_text("\n".join(allc) + "\n")
-    return len(allc) - len(existing)
+    return len(set(allc) - existing)
 
 
 def discover():
