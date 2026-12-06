@@ -2,6 +2,9 @@ name: probe pay wording
 on:
   push:
     branches: [probe-pay]
+    paths: [probe_pay.py, .github/workflows/probe-pay.yml]
+permissions:
+  contents: write
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -10,5 +13,6 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install requests && python probe_pay.py
-      - uses: actions/upload-artifact@v4
-        with: { name: pay-probe, path: pay_probe.json }
+      - run: |
+          git config user.name job-bot && git config user.email job-bot@users.noreply.github.com
+          git add pay_probe.json && git commit -m "pay probe output" && git push
