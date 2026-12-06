@@ -1,0 +1,14 @@
+name: probe pay wording
+on:
+  push:
+    branches: [probe-pay]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install requests && python probe_pay.py
+      - uses: actions/upload-artifact@v4
+        with: { name: pay-probe, path: pay_probe.json }
