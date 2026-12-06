@@ -303,3 +303,37 @@ def test_plain_remote_without_us_signals_stays_unclear_and_ranks_low():
 @pytest.mark.parametrize("loc", ["Kolkata", "Remote, Ahmedabad", "Kochi, Kerala", "Thiruvananthapuram", "Chandigarh / Mohali", "Jaipur"])
 def test_indian_cities_are_india(loc):
     assert job(location=loc, source="smartrecruiters", remote_flag=True).geo == "region-ok"
+
+
+# ---------------------------------------------------------------- evidence weighting (second full rescan)
+def test_job_board_anywhere_ranks_below_employer_worldwide():
+    board = job(title="Backend Engineer", location="Anywhere in the World", source="weworkremotely", remote_flag=True)
+    employer = job(title="Backend Engineer", location="Remote, Global", source="ashby", remote_flag=True)
+    confirmed = job(title="Backend Engineer", location="Anywhere in the World", source="weworkremotely", remote_flag=True,
+                    description="We hire engineers globally, from any country.")
+    assert board.geo == employer.geo == confirmed.geo == "worldwide"
+    assert board.score < employer.score == confirmed.score
+
+
+def test_greenhouse_us_pay_range_on_plain_remote_is_us_only():
+    j = job(title="Backend Engineer", location="Remote", source="greenhouse", salary_currency="USD", salary_text="$180k–$215k/yr")
+    assert j.geo == "likely-blocked"
+
+
+def test_india_office_role_without_usd_ranks_low():
+    j = job(title="Full Stack Engineer", location="Remote, Pune, India", source="smartrecruiters", remote_flag=True)
+    assert j.geo == "region-ok" and j.score < 2
+    k = job(title="Full Stack Engineer", location="Remote, Pune, India", source="smartrecruiters", remote_flag=True,
+            description="Paid in USD as a contractor via Deel. Compensation: $4k-$6k/month")
+    assert k.score >= 2
+    assert job(title="Backend Engineer", location="Remote - APAC", source="ashby", remote_flag=True).score >= 2
+
+
+def test_placeholder_structured_pay_dropped():
+    assert r.fmt_pay(1, 2, "hr") == "" and r.fmt_pay(5000, 9000, "yr") == "" and r.fmt_pay(100, 200) == "$100–$200/hr"
+
+
+@pytest.mark.parametrize("title", ["Engineer- Wet Utilities (Infrastructure)", "Senior Physical Engineer - Substations",
+                                   "Senior Supplier Industrialization Engineer"])
+def test_more_non_software_titles(title):
+    assert r.title_ok(title, KW, EX) is False

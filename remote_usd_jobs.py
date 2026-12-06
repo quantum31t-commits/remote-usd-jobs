@@ -579,6 +579,9 @@ def fmt_pay(lo, hi=None, per: str = "") -> str:
         lo = hi = max(lo, hi)
     lo, hi = min(lo, hi), max(lo, hi)
     per = per or ("hr" if hi < 500 else "month" if hi < 20000 else "yr")
+    floor, ceil = {"hr": (8, 500), "week": (200, 10000), "month": (800, 60000), "yr": (12000, 1500000)}.get(per, (1, 1e9))
+    if not (floor <= lo and hi <= ceil):      # placeholders like "$1-$2" or numbers in the wrong unit
+        return ""
     return (_fmt(lo) if lo == hi else f"{_fmt(lo)}–{_fmt(hi)}") + f"/{per}"
 
 
@@ -763,6 +766,9 @@ US_SIGNALS = [r"\b401\(?k\)?", r"\bmedical,? dental,? (and|&) vision\b", r"\bw-?
 LOCATION_LINE = re.compile(r"\b(?:locations?|based in|office)\s*:\s*([^\n.|]{2,120})", re.I)
 
 
+AGGREGATOR_SOURCES = {"weworkremotely", "remotive", "remoteok", "himalayas", "jobicy", "hn"}
+
+
 def classify(job: Job) -> Job:
     loc = (job.location or "").lower()
     head = loc + " " + job.title.lower()
@@ -804,6 +810,9 @@ def classify(job: Job) -> Job:
             if body_place:
                 break
     us_signals = sum(1 for rx in US_SIGNALS if re.search(rx, body))
+    # Greenhouse publishes pay ranges where US pay-transparency laws require them: a US hire in practice
+    gh_us_pay = job.source == "greenhouse" and job.salary_currency.upper() == "USD" and bool(job.salary_text) \
+        and not GEO_STRONG.search(loc)
     strong_open = bool(GEO_STRONG.search(loc))
 
     if title_limited and not _any(GEO_REGION, loc):
@@ -817,12 +826,19 @@ def classify(job: Job) -> Job:
         job.geo, score = "likely-blocked", score - 3
         r.append("location says worldwide but the text limits it: " + (f"lists {body_place}" if body_place else "eligibility"))
     elif _any(GEO_OPEN, loc):
-        job.geo, score = "worldwide", score + 4; r.append("location says worldwide/anywhere")
+        job.geo = "worldwide"
+        if job.source in AGGREGATOR_SOURCES and not (open_hits or region_hits):
+            # job boards apply "Anywhere in the World" loosely; without the employer saying so, rank it lower
+            score += 2; r.append(f"{job.source} lists it as anywhere; the posting doesn't confirm")
+        else:
+            score += 4; r.append("location says worldwide/anywhere")
     elif _any(GEO_REGION, job.title.lower()):
         job.geo, score = "region-ok", score + 3; r.append("title names APAC/India")
     elif body_limit or body_place:
         job.geo, score = "likely-blocked", score - 3
         r.append("text limits who can apply" + (f" ({body_place})" if body_place else ""))
+    elif us_signals + int(gh_us_pay) >= 2 or (gh_us_pay and not (open_hits or region_hits)):
+        job.geo, score = "likely-blocked", score - 3; r.append("US pay-transparency range / US-only benefits")
     elif us_signals >= 2:
         job.geo, score = "likely-blocked", score - 3; r.append("US-only benefits/hours in text")
     elif open_hits or region_hits:
@@ -857,6 +873,10 @@ def classify(job: Job) -> Job:
         job.pay, score = "contractor/EOR", score + 2; r.append("contractor/EOR (often USD)")
     else:
         job.pay = "unknown"
+    india_based = job.geo == "region-ok" and bool(re.search(r"\bindia\b|" + GEO_REGION[-1][2:-2], loc)) \
+        and not re.search(r"\bapac\b|asia|worldwide|global", loc)
+    if india_based and job.pay in ("unknown", ""):
+        score -= 3; r.append("India-based role with no USD pay shown (usually INR)")
     if _any(INDIA_ENTITY, full) and job.pay != "USD":
         score -= 1; r.append("India entity/hybrid signal (maybe INR)")
 
@@ -886,7 +906,8 @@ DEFAULT_EXCLUDE = ("manager,director,head of,vp,vice president,chief,cto,cio,cis
                    "sales,support,customer success,presales,pre-sales,value engineer,solutions engineer,solutions consultant,"
                    "field engineer,civil,mechanical,electrical,hardware,structural,manufacturing,process engineer,chemical,"
                    "network engineer,recruiter,trainer,trainers,marketer,marketing,account executive,writer,annotator,"
-                   "tutor,translator,real estate")
+                   "tutor,translator,real estate,utilities,substation,substations,physical engineer,industrialization,supplier,"
+                   "geotechnical,environmental,construction,facilities,hvac,piping,surveyor,estimator,draftsman,drafter")
 # a kept title must name a technical role; AI words alone ("AI Trainer", "AI Marketer") are not enough
 ROLE_WORDS = re.compile(r"(?<![a-z])(engineer\w*|developer|programmer|swe|sde|architect|scientist|researcher|devops|sre|"
                         r"mlops|full[- ]?stack|back[- ]?end|front[- ]?end|coder|data engineer\w*|ml|technologist)(?![a-z])", re.I)
