@@ -222,6 +222,16 @@ def discover():
 # ---------------------------------------------------------------------------
 # 2. ATS FETCHERS — public, unauthenticated JSON endpoints
 # ---------------------------------------------------------------------------
+def _workplace(kind, is_remote=None):
+    """True for remote, False for hybrid/on-site, None when the source doesn't say."""
+    k = (kind or "").lower().replace("_", "").replace("-", "")
+    if k in ("remote",):
+        return True
+    if k in ("hybrid", "onsite", "inoffice", "office"):
+        return False
+    return is_remote if isinstance(is_remote, bool) else None
+
+
 def fetch_greenhouse(slug):
     d = get_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", params={"content": "true"})
     for j in (d or {}).get("jobs", []):
@@ -240,7 +250,7 @@ def _lever(slug, host):
                         [strip_html(l.get("content")) + " " + l.get("text", "") for l in j.get("lists", [])])
         yield Job("lever", slug, j.get("text", ""), j.get("hostedUrl", ""), emp_type=cat.get("commitment") or "",
                   location=" / ".join(filter(None, locs)), description=desc,
-                  remote_flag=(j.get("workplaceType") == "remote") if j.get("workplaceType") else None,
+                  remote_flag=_workplace(j.get("workplaceType")),
                   salary_currency=sr.get("currency", "") or "",
                   salary_text=(fmt_pay(sr.get("min"), sr.get("max"), interval_word(sr.get("interval"))) if sr and (sr.get("currency") or "USD") == "USD"
                                else extract_salary(j.get("salaryDescriptionPlain") or "")[0] or ""),
@@ -269,7 +279,7 @@ def fetch_ashby(slug):
         yield Job("ashby", slug, j.get("title", ""), j.get("jobUrl", ""), emp_type=j.get("employmentType") or "",
                   location=" / ".join(filter(None, locs)),
                   description=j.get("descriptionPlain") or strip_html(j.get("descriptionHtml")),
-                  remote_flag=j.get("isRemote"), salary_currency=cur,
+                  remote_flag=_workplace(j.get("workplaceType"), j.get("isRemote")), salary_currency=cur,
                   salary_text=sal, posted=j.get("publishedAt", ""))
 
 
@@ -615,8 +625,12 @@ def classify(job: Job) -> Job:
     r = []
     score = 0
 
-    is_remote = job.remote_flag is True or "remote" in head or "remote" in body[:3000] or job.source in {
-        "remotive", "remoteok", "himalayas", "jobicy", "weworkremotely"}
+    is_remote = job.remote_flag is True or "remote" in head or job.source in {
+        "remotive", "remoteok", "himalayas", "jobicy", "weworkremotely"} or (
+        job.remote_flag is None and re.search(r"\b(this (is a|role is|position is)( fully)? remote|fully remote|100% remote|"
+                                              r"remote[- ](first|friendly) (company|team|role)|work remotely from)\b", body[:4000]))
+    if job.remote_flag is False or re.search(r"\bhybrid\b|\bon-?site\b|in[- ]office", head):
+        is_remote = False
     if not is_remote:
         job.geo, job.pay, job.score, job.reasons = "onsite", "", -10, ["not remote"]
         return job
