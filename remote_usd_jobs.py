@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+"""
+remote_usd_jobs.py — find remote roles open to candidates in India (or worldwide)
+that are likely to pay in USD.
+
+Strategy
+--------
+1. DISCOVER companies, not jobs. Pull every company slug that has ever had a public
+   job board on the big ATS platforms (Greenhouse, Lever, Ashby, Workable,
+   SmartRecruiters, Recruitee) from the Common Crawl URL index, plus your own seed list.
+2. FETCH every open job straight from each ATS's public JSON API (the source of truth;
+   aggregators only index a fraction of these).
+3. ADD remote-first aggregators that have free APIs/feeds (Remotive, RemoteOK,
+   Himalayas, Jobicy, We Work Remotely) and the monthly HN "Who is hiring?" thread.
+4. CLASSIFY each job on two axes from structured fields + full description text:
+     geo  : can someone in India take it?  (worldwide / APAC / India-ok / unclear / blocked)
+     pay  : will it pay in USD?            (structured USD, $ amounts, contractor/EOR, INR flags)
+5. STORE in SQLite so re-runs only show you NEW matches; export a ranked CSV.
+
+Usage
+-----
+  pip install requests
+  python remote_usd_jobs.py discover            # build companies.txt from Common Crawl (slow, run weekly)
+  python remote_usd_jobs.py scrape              # fetch + classify + export results.csv
+  python remote_usd_jobs.py scrape --keywords "engineer,data,devops" --min-score 3
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import html
+import json
+import re
+import sqlite3
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+from urllib.parse import urlparse
+
+import requests
+
+UA = {"User-Agent": "Mozilla/5.0 (personal job search script; contact: you@example.com)"}
+TIMEOUT = 25
+COMPANIES_FILE = Path("companies.txt")   # lines like: greenhouse:stripe
+DB_FILE = Path("jobs.sqlite")
+OUT_CSV = Path("results.csv")
+
+session = requests.Session()
+session.headers.update(UA)
+
+
+def get_json(url, **kw):
+    for attempt in range(3):
+        try:
+            r = session.get(url, timeout=TIMEOUT, **kw)
+            if r.status_code == 429:
+                time.sleep(5 * (attempt + 1))
+                continue
+            if r.status_code != 200:
+                return None
+            return r.json()
+        except (requests.RequestException, ValueError):
+            time.sleep(2 * (attempt + 1))
+    return None
+
+
+def strip_html(s: str | None) -> str:
+    if not s:
+        return ""
+    s = html.unescape(html.unescape(s))
+    s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", s, flags=re.S | re.I)
+    s = re.sub(r"<[^>]+>", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+@dataclass
+class Job:
+    source: str
+    company: str
+    title: str
+    url: str
+    location: str = ""
+    description: str = ""
+    remote_flag: bool | None = None       # structured remote marker, if the source has one
+    salary_currency: str = ""             # structured currency, if the source has one
+    salary_text: str = ""
+    posted: str = ""
+    # filled by classify()
+    geo: str = ""
+    pay: str = ""
+    score: int = 0
+    reasons: list = field(default_factory=list)
+
+    @property
+    def key(self):
+        return f"{self.source}|{self.url}"
+
+
+# ---------------------------------------------------------------------------
+# 1. DISCOVERY — Common Crawl index of ATS job-board URLs
+# ---------------------------------------------------------------------------
+ATS_PATTERNS = {
+    # crawl url pattern            -> (ats, regex extracting the slug)
+    "boards.greenhouse.io/*":      ("greenhouse", r"boards\.greenhouse\.io/(?:embed/job_board\?for=)?([A-Za-z0-9_-]+)"),
+    "job-boards.greenhouse.io/*":  ("greenhouse", r"job-boards\.greenhouse\.io/([A-Za-z0-9_-]+)"),
+    "jobs.lever.co/*":             ("lever",      r"jobs\.lever\.co/([A-Za-z0-9_.-]+)"),
+    "jobs.eu.lever.co/*":          ("lever_eu",   r"jobs\.eu\.lever\.co/([A-Za-z0-9_.-]+)"),
+    "jobs.ashbyhq.com/*":          ("ashby",      r"jobs\.ashbyhq\.com/([A-Za-z0-9_.%-]+)"),
+    "apply.workable.com/*":        ("workable",   r"apply\.workable\.com/([A-Za-z0-9_-]+)"),
+    "jobs.smartrecruiters.com/*":  ("smartrecruiters", r"jobs\.smartrecruiters\.com/([A-Za-z0-9_-]+)"),
+    "*.recruitee.com":             ("recruitee",  r"https?://([A-Za-z0-9-]+)\.recruitee\.com"),
+}
+SLUG_BLOCKLIST = {"embed", "api", "v1", "jobs", "careers", "static", "assets", "j", "o", "search", "privacy"}
+
+
+def latest_cc_indexes(n=2):
+    info = get_json("https://index.commoncrawl.org/collinfo.json") or []
+    return [c["cdx-api"] for c in info[:n]]
+
+
+def cc_slugs(cdx_api: str, pattern: str, regex: str, max_pages=50):
+    slugs = set()
+    meta = get_json(cdx_api, params={"url": pattern, "showNumPages": "true", "output": "json"})
+    pages = min(int((meta or {}).get("pages", 1)), max_pages)
+    for p in range(pages):
+        try:
+            r = session.get(cdx_api, params={"url": pattern, "output": "json", "fl": "url", "page": p},
+                            timeout=60)
+        except requests.RequestException:
+            continue
+        for line in r.text.splitlines():
+            try:
+                u = json.loads(line)["url"]
+            except Exception:
+                continue
+            m = re.search(regex, u)
+            if m:
+                s = m.group(1).strip("/").lower()
+                if s and s not in SLUG_BLOCKLIST and len(s) > 1:
+                    slugs.add(s)
+        time.sleep(1)
+    return slugs
+
+
+def discover():
+    existing = set(COMPANIES_FILE.read_text().split()) if COMPANIES_FILE.exists() else set()
+    found = set()
+    for api in latest_cc_indexes():
+        for pattern, (ats, rx) in ATS_PATTERNS.items():
+            s = cc_slugs(api, pattern, rx)
+            print(f"{api.split('/')[-1]:<30} {pattern:<28} {len(s):>6} slugs", file=sys.stderr)
+            found |= {f"{ats}:{x}" for x in s}
+    allc = sorted(existing | found)
+    COMPANIES_FILE.write_text("\n".join(allc) + "\n")
+    print(f"companies.txt now has {len(allc)} entries (+{len(allc) - len(existing)} new)")
+
+
+# ---------------------------------------------------------------------------
+# 2. ATS FETCHERS — public, unauthenticated JSON endpoints
+# ---------------------------------------------------------------------------
+def fetch_greenhouse(slug):
+    d = get_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", params={"content": "true"})
+    for j in (d or {}).get("jobs", []):
+        yield Job("greenhouse", slug, j.get("title", ""), j.get("absolute_url", ""),
+                  location=(j.get("location") or {}).get("name", ""),
+                  description=strip_html(j.get("content")), posted=j.get("updated_at", ""))
+
+
+def _lever(slug, host):
+    d = get_json(f"https://{host}/v0/postings/{slug}", params={"mode": "json"})
+    for j in d or []:
+        cat = j.get("categories") or {}
+        locs = cat.get("allLocations") or [cat.get("location", "")]
+        sr = j.get("salaryRange") or {}
+        desc = " ".join([j.get("descriptionPlain", ""), j.get("additionalPlain", "")] +
+                        [strip_html(l.get("content")) + " " + l.get("text", "") for l in j.get("lists", [])])
+        yield Job("lever", slug, j.get("text", ""), j.get("hostedUrl", ""),
+                  location=" / ".join(filter(None, locs)), description=desc,
+                  remote_flag=(j.get("workplaceType") == "remote") if j.get("workplaceType") else None,
+                  salary_currency=sr.get("currency", "") or "",
+                  salary_text=f"{sr.get('min','')}-{sr.get('max','')} {sr.get('currency','')} {sr.get('interval','')}" if sr else "",
+                  posted=str(j.get("createdAt", "")))
+
+
+def fetch_lever(slug):    yield from _lever(slug, "api.lever.co")
+def fetch_lever_eu(slug): yield from _lever(slug, "api.eu.lever.co")
+
+
+def fetch_ashby(slug):
+    d = get_json(f"https://api.ashbyhq.com/posting-api/job-board/{slug}", params={"includeCompensation": "true"})
+    for j in (d or {}).get("jobs", []):
+        if j.get("isListed") is False:
+            continue
+        comp = j.get("compensation") or {}
+        cur = ""
+        for c in comp.get("summaryComponents", []) or []:
+            cur = c.get("currencyCode") or cur
+        locs = [j.get("location", "")] + [s.get("location", "") for s in j.get("secondaryLocations", []) or []]
+        yield Job("ashby", slug, j.get("title", ""), j.get("jobUrl", ""),
+                  location=" / ".join(filter(None, locs)),
+                  description=j.get("descriptionPlain") or strip_html(j.get("descriptionHtml")),
+                  remote_flag=j.get("isRemote"), salary_currency=cur,
+                  salary_text=comp.get("compensationTierSummary") or "", posted=j.get("publishedAt", ""))
+
+
+def fetch_workable(slug):
+    d = get_json(f"https://apply.workable.com/api/v1/widget/accounts/{slug}", params={"details": "true"})
+    for j in (d or {}).get("jobs", []):
+        loc = ", ".join(filter(None, [j.get("city"), j.get("state"), j.get("country")]))
+        yield Job("workable", slug, j.get("title", ""), j.get("url") or j.get("shortlink", ""),
+                  location=loc, description=strip_html(j.get("description")),
+                  remote_flag=j.get("telecommuting"), posted=j.get("published_on", ""))
+
+
+def fetch_smartrecruiters(slug):
+    offset = 0
+    while True:
+        d = get_json(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings",
+                     params={"limit": 100, "offset": offset})
+        items = (d or {}).get("content", [])
+        for j in items:
+            loc = j.get("location") or {}
+            remote = loc.get("remote")
+            desc = ""
+            if remote:  # only pull full text for remote ones (saves requests)
+                det = get_json(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings/{j['id']}") or {}
+                secs = (det.get("jobAd") or {}).get("sections") or {}
+                desc = " ".join(strip_html((v or {}).get("text")) for v in secs.values())
+            yield Job("smartrecruiters", slug, j.get("name", ""),
+                      f"https://jobs.smartrecruiters.com/{slug}/{j.get('id')}",
+                      location=", ".join(filter(None, [loc.get("city"), loc.get("region"), loc.get("country")])),
+                      description=desc, remote_flag=remote, posted=j.get("releasedDate", ""))
+        if len(items) < 100:
+            break
+        offset += 100
+
+
+def fetch_recruitee(slug):
+    d = get_json(f"https://{slug}.recruitee.com/api/offers/")
+    for j in (d or {}).get("offers", []):
+        sal = j.get("salary") or {}
+        yield Job("recruitee", slug, j.get("title", ""), j.get("careers_url", ""),
+                  location=j.get("location", "") or j.get("country", ""),
+                  description=strip_html((j.get("description") or "") + " " + (j.get("requirements") or "")),
+                  remote_flag=j.get("remote"), salary_currency=(sal.get("currency") or "") if isinstance(sal, dict) else "",
+                  posted=j.get("published_at", ""))
+
+
+ATS_FETCHERS = {
+    "greenhouse": fetch_greenhouse, "lever": fetch_lever, "lever_eu": fetch_lever_eu,
+    "ashby": fetch_ashby, "workable": fetch_workable,
+    "smartrecruiters": fetch_smartrecruiters, "recruitee": fetch_recruitee,
+}
+
+# ---------------------------------------------------------------------------
+# 3. AGGREGATORS + HN
+# ---------------------------------------------------------------------------
+def fetch_remotive():
+    d = get_json("https://remotive.com/api/remote-jobs")
+    for j in (d or {}).get("jobs", []):
+        yield Job("remotive", j.get("company_name", ""), j.get("title", ""), j.get("url", ""),
+                  location=j.get("candidate_required_location", ""), description=strip_html(j.get("description")),
+                  remote_flag=True, salary_text=j.get("salary", ""), posted=j.get("publication_date", ""))
+
+
+def fetch_remoteok():
+    d = get_json("https://remoteok.com/api")
+    for j in (d or [])[1:]:
+        sal = f"{j.get('salary_min','')}-{j.get('salary_max','')}" if j.get("salary_min") else ""
+        yield Job("remoteok", j.get("company", ""), j.get("position", ""), j.get("url", ""),
+                  location=j.get("location", ""), description=strip_html(j.get("description")),
+                  remote_flag=True, salary_currency="USD" if sal else "", salary_text=sal, posted=j.get("date", ""))
+
+
+def fetch_himalayas(max_pages=60):
+    for p in range(max_pages):
+        d = get_json("https://himalayas.app/jobs/api", params={"limit": 20, "offset": p * 20})
+        jobs = (d or {}).get("jobs", [])
+        if not jobs:
+            break
+        for j in jobs:
+            yield Job("himalayas", j.get("companyName", ""), j.get("title", ""),
+                      j.get("applicationLink") or j.get("guid", ""),
+                      location=", ".join(j.get("locationRestrictions") or []) or "Worldwide",
+                      description=strip_html(j.get("description")), remote_flag=True,
+                      salary_currency=j.get("currency") or "",
+                      salary_text=f"{j.get('minSalary','')}-{j.get('maxSalary','')}" if j.get("minSalary") else "",
+                      posted=str(j.get("pubDate", "")))
+        time.sleep(1)
+
+
+def fetch_jobicy():
+    d = get_json("https://jobicy.com/api/v2/remote-jobs", params={"count": 100})
+    for j in (d or {}).get("jobs", []):
+        yield Job("jobicy", j.get("companyName", ""), j.get("jobTitle", ""), j.get("url", ""),
+                  location=j.get("jobGeo", ""), description=strip_html(j.get("jobDescription")),
+                  remote_flag=True, salary_currency=j.get("salaryCurrency") or "",
+                  salary_text=f"{j.get('annualSalaryMin','')}-{j.get('annualSalaryMax','')}" if j.get("annualSalaryMin") else "",
+                  posted=j.get("pubDate", ""))
+
+
+def fetch_wwr():
+    import xml.etree.ElementTree as ET
+    try:
+        r = session.get("https://weworkremotely.com/remote-jobs.rss", timeout=TIMEOUT)
+        root = ET.fromstring(r.content)
+    except Exception:
+        return
+    for it in root.iter("item"):
+        t = it.findtext("title", "")
+        company, _, title = t.partition(":")
+        yield Job("weworkremotely", company.strip(), title.strip(), it.findtext("link", ""),
+                  location=it.findtext("region", ""), description=strip_html(it.findtext("description")),
+                  remote_flag=True, posted=it.findtext("pubDate", ""))
+
+
+def fetch_hn_whos_hiring():
+    s = get_json("https://hn.algolia.com/api/v1/search_by_date",
+                 params={"tags": "story,author_whoishiring", "query": "Who is hiring"})
+    hits = [h for h in (s or {}).get("hits", []) if "who is hiring" in h.get("title", "").lower()]
+    if not hits:
+        return
+    item = get_json(f"https://hn.algolia.com/api/v1/items/{hits[0]['objectID']}")
+    for c in (item or {}).get("children", []):
+        text = strip_html(c.get("text"))
+        if not text or "remote" not in text.lower():
+            continue
+        first = text.split("|")
+        yield Job("hn", first[0].strip()[:80], " | ".join(x.strip() for x in first[1:3])[:150],
+                  f"https://news.ycombinator.com/item?id={c.get('id')}",
+                  location=" | ".join(first[1:4]), description=text, posted=c.get("created_at", ""))
+
+
+AGGREGATORS = [fetch_remotive, fetch_remoteok, fetch_himalayas, fetch_jobicy, fetch_wwr, fetch_hn_whos_hiring]
+
+# ---------------------------------------------------------------------------
+# 4. CLASSIFICATION
+# ---------------------------------------------------------------------------
+GEO_OPEN = [
+    r"\bworld\s?wide\b", r"\banywhere\b", r"\bglobal(ly)?\b", r"\bany (time ?zone|country|location)\b",
+    r"\bfully distributed\b", r"\bremote[- ]first\b.*\b(countries|global)", r"\binternational\b",
+]
+GEO_REGION = [r"\bapac\b", r"\basia\b", r"\bindia\b", r"\bist\b", r"utc ?\+ ?5:?30", r"gmt ?\+ ?5:?30",
+              r"\bsouth asia\b", r"\bemea\b", r"\bbengaluru|bangalore|hyderabad|pune|mumbai|delhi|chennai|gurgaon|noida\b"]
+GEO_BLOCK = [
+    r"\b(us|u\.s\.|usa|united states|north america|canada|uk|europe|eu|latam|latin america)[- ]?(only|based)\b",
+    r"\bonly (open to|hiring in|accepting) (candidates|applicants)?\s*(in|from)? ?(the )?(us|u\.s\.|usa|united states|canada|uk|eu|europe)",
+    r"\bmust (be|reside|live|be located)\b[^.]{0,40}\b(us|u\.s\.|usa|united states|canada|uk|eu|europe)\b",
+    r"\b(authorized|authorization|eligible) to work in the (us|u\.s\.|united states|uk|eu)\b",
+    r"\bremote\s*[-–(,]\s*(us|usa|u\.s\.|united states|canada|uk|germany|france|spain|brazil|mexico)\)?\b",
+    r"\b(est|pst|cst|mst|et|pt) (hours|business hours|time ?zone)\b.*\brequired\b",
+    r"\bsecurity clearance\b", r"\bus citizen", r"\bgreen card\b", r"\bw-?2\b",
+]
+PAY_USD = [r"\$\s?\d", r"\busd\b", r"\bus\$", r"\bpaid in (usd|us dollars|dollars)\b"]
+PAY_CONTRACT = [r"\bcontractor\b", r"\bindependent contract", r"\bdeel\b", r"\boyster\b", r"\bremote\.com\b",
+                r"\bemployer of record\b", r"\beor\b", r"\bpapaya global\b", r"\brippling\b", r"\bvelocity global\b",
+                r"\bglobalization partners\b", r"\bmultiplier\b"]
+PAY_INR = [r"₹", r"\binr\b", r"\blpa\b", r"\blakhs?\b", r"\bctc\b", r"\bper annum\b.*\b(lakh|inr)"]
+INDIA_ENTITY = [r"\bprivate limited\b", r"\bpvt\.? ltd\b", r"\bindia office\b", r"\bhybrid\b"]
+
+
+def _any(pats, text):
+    return [p for p in pats if re.search(p, text, flags=re.I)]
+
+
+def classify(job: Job) -> Job:
+    loc = (job.location or "").lower()
+    head = loc + " " + job.title.lower()
+    body = (job.description or "")[:20000].lower()
+    full = head + " " + body
+    r = []
+    score = 0
+
+    is_remote = job.remote_flag is True or "remote" in head or "remote" in body[:3000] or job.source in {
+        "remotive", "remoteok", "himalayas", "jobicy", "weworkremotely"}
+    if not is_remote:
+        job.geo, job.pay, job.score, job.reasons = "onsite", "", -10, ["not remote"]
+        return job
+
+    open_hits = _any(GEO_OPEN, head) or _any(GEO_OPEN, body)
+    region_hits = _any(GEO_REGION, head) or _any(GEO_REGION, body)
+    block_loc = _any(GEO_BLOCK, head)
+    block_body = _any(GEO_BLOCK, body)
+
+    if _any(GEO_OPEN, head):
+        job.geo, score = "worldwide", score + 4; r.append("location says worldwide/anywhere")
+    elif _any(GEO_REGION, head):
+        job.geo, score = "region-ok", score + 3; r.append("location names APAC/India/EMEA")
+    elif block_loc:
+        job.geo, score = "blocked", score - 6; r.append("location restricted: " + block_loc[0])
+    elif open_hits or region_hits:
+        job.geo, score = "body-ok", score + 2; r.append("description mentions worldwide/APAC/India")
+    else:
+        job.geo, score = "unclear", score + 0; r.append("remote, region not stated")
+
+    if block_body and job.geo not in ("worldwide", "region-ok"):
+        score -= 3; r.append("body restriction: " + block_body[0][:40])
+        if job.geo == "unclear":
+            job.geo = "likely-blocked"
+
+    # pay
+    usd_struct = job.salary_currency.upper() == "USD"
+    inr = _any(PAY_INR, full) or job.salary_currency.upper() == "INR"
+    usd_text = _any(PAY_USD, body) or "$" in job.salary_text
+    contract = _any(PAY_CONTRACT, body)
+    if inr:
+        job.pay, score = "INR", score - 4; r.append("INR/LPA/CTC mentioned")
+    elif usd_struct:
+        job.pay, score = "USD", score + 3; r.append("structured USD comp")
+    elif usd_text and contract:
+        job.pay, score = "USD-likely", score + 3; r.append("$ amounts + contractor/EOR")
+    elif usd_text:
+        job.pay, score = "USD-likely", score + 2; r.append("$ amounts in posting")
+    elif contract:
+        job.pay, score = "contractor/EOR", score + 2; r.append("contractor/EOR (often USD)")
+    else:
+        job.pay = "unknown"
+    if _any(INDIA_ENTITY, full) and job.pay != "USD":
+        score -= 1; r.append("India entity/hybrid signal (maybe INR)")
+
+    job.score, job.reasons = score, r
+    return job
+
+# ---------------------------------------------------------------------------
+# 5. STORAGE + RUN
+# ---------------------------------------------------------------------------
+def db():
+    con = sqlite3.connect(DB_FILE)
+    con.execute("""CREATE TABLE IF NOT EXISTS jobs (key TEXT PRIMARY KEY, first_seen REAL, last_seen REAL,
+                   source TEXT, company TEXT, title TEXT, url TEXT, location TEXT, geo TEXT, pay TEXT,
+                   score INT, reasons TEXT, salary TEXT)""")
+    return con
+
+
+def scrape(args):
+    kw = [k.strip().lower() for k in (args.keywords or "").split(",") if k.strip()]
+    companies = [l.strip() for l in COMPANIES_FILE.read_text().splitlines() if ":" in l] if COMPANIES_FILE.exists() else []
+    if args.limit:
+        companies = companies[: args.limit]
+    print(f"Scraping {len(companies)} ATS boards + {len(AGGREGATORS)} aggregators…", file=sys.stderr)
+
+    tasks = []
+    for c in companies:
+        ats, slug = c.split(":", 1)
+        if ats in ATS_FETCHERS:
+            tasks.append((ATS_FETCHERS[ats], slug))
+    tasks += [(f, None) for f in AGGREGATORS]
+
+    def run(fn, slug):
+        try:
+            return list(fn(slug) if slug is not None else fn())
+        except Exception as e:  # one broken board never kills the run
+            print(f"  ! {fn.__name__}({slug}): {e}", file=sys.stderr)
+            return []
+
+    jobs: list[Job] = []
+    with ThreadPoolExecutor(max_workers=args.workers) as ex:
+        futs = [ex.submit(run, fn, s) for fn, s in tasks]
+        for i, f in enumerate(as_completed(futs), 1):
+            jobs.extend(f.result())
+            if i % 200 == 0:
+                print(f"  {i}/{len(futs)} sources, {len(jobs)} jobs", file=sys.stderr)
+
+    if kw:
+        jobs = [j for j in jobs if any(k in j.title.lower() for k in kw)]
+    jobs = [classify(j) for j in jobs]
+
+    # de-dupe the same role seen on an ATS and an aggregator (company+title)
+    best = {}
+    for j in jobs:
+        k = (re.sub(r"\W", "", j.company.lower()), re.sub(r"\W", "", j.title.lower()))
+        if k not in best or j.score > best[k].score:
+            best[k] = j
+    jobs = sorted((j for j in best.values() if j.score >= args.min_score), key=lambda j: -j.score)
+
+    con, now, new = db(), time.time(), []
+    for j in jobs:
+        row = con.execute("SELECT 1 FROM jobs WHERE key=?", (j.key,)).fetchone()
+        if not row:
+            new.append(j)
+        con.execute("""INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(key) DO UPDATE SET last_seen=excluded.last_seen, score=excluded.score""",
+                    (j.key, now, now, j.source, j.company, j.title, j.url, j.location, j.geo, j.pay,
+                     j.score, "; ".join(j.reasons), j.salary_text))
+    con.commit()
+
+    with OUT_CSV.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["new", "score", "geo", "pay", "company", "title", "location", "salary", "source", "url", "why"])
+        newkeys = {j.key for j in new}
+        for j in jobs:
+            w.writerow(["NEW" if j.key in newkeys else "", j.score, j.geo, j.pay, j.company, j.title,
+                        j.location, j.salary_text, j.source, j.url, "; ".join(j.reasons)])
+    # JSON for the dashboard: current matches + first-seen date from the DB
+    first = dict(con.execute("SELECT key, first_seen FROM jobs").fetchall())
+    payload = {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+        "sources_scraped": len(tasks), "jobs_scanned": len(best),
+        "jobs": [{"company": j.company, "title": j.title, "url": j.url, "location": j.location[:120],
+                  "geo": j.geo, "pay": j.pay, "score": j.score, "salary": j.salary_text,
+                  "source": j.source, "why": "; ".join(j.reasons),
+                  "first_seen": time.strftime("%Y-%m-%d", time.gmtime(first.get(j.key, now)))}
+                 for j in jobs],
+    }
+    Path("results.json").write_text(json.dumps(payload, ensure_ascii=False))
+    # daily history line for trend charts
+    with Path("history.csv").open("a") as h:
+        if h.tell() == 0:
+            h.write("date,matches,new,worldwide,usd\n")
+        h.write(f"{payload['generated_at'][:10]},{len(jobs)},{len(new)},"
+                f"{sum(j.geo == 'worldwide' for j in jobs)},{sum(j.pay in ('USD', 'USD-likely') for j in jobs)}\n")
+    print(f"{len(jobs)} matches (score ≥ {args.min_score}), {len(new)} new → {OUT_CSV}, results.json")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("discover")
+    s = sub.add_parser("scrape")
+    s.add_argument("--keywords", help="comma-separated title keywords, e.g. 'engineer,product,data'")
+    s.add_argument("--min-score", type=int, default=3)
+    s.add_argument("--workers", type=int, default=16)
+    s.add_argument("--limit", type=int, help="only first N companies (for testing)")
+    a = ap.parse_args()
+    discover() if a.cmd == "discover" else scrape(a)
+
+
+if __name__ == "__main__":
+    main()

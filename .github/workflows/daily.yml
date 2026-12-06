@@ -1,0 +1,42 @@
+name: Daily remote USD job scrape
+
+on:
+  schedule:
+    - cron: "30 0 * * *"   # 06:00 IST every day
+  workflow_dispatch:        # "Run workflow" button for manual runs
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scrape
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+
+      # Refresh the company list from Common Crawl on Sundays, or on the very first run
+      - name: Discover companies
+        run: |
+          if [ "$(wc -l < companies.txt)" -lt 1000 ] || [ "$(date -u +%a)" = "Sun" ]; then
+            python remote_usd_jobs.py discover
+          fi
+
+      - name: Scrape and classify
+        run: python remote_usd_jobs.py scrape --min-score ${{ vars.MIN_SCORE || 2 }} --keywords "${{ vars.KEYWORDS || 'engineer,developer,software,swe,sde,full stack,fullstack,backend,frontend,ai ,ai/,llm,genai,generative,machine learning,ml ,applied ai,agent,prompt' }}"
+
+      - name: Commit results
+        run: |
+          git config user.name  "job-bot"
+          git config user.email "job-bot@users.noreply.github.com"
+          git add results.csv results.json history.csv jobs.sqlite companies.txt
+          git commit -m "Jobs update $(date -u +%F)" || echo "No changes"
+          git push
