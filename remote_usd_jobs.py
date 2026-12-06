@@ -90,6 +90,7 @@ class Job:
     remote_flag: bool | None = None       # structured remote marker, if the source has one
     salary_currency: str = ""             # structured currency, if the source has one
     salary_text: str = ""
+    emp_type: str = ""                    # raw employment type from the source, normalized in classify()
     posted: str = ""
     # filled by classify()
     geo: str = ""
@@ -236,7 +237,7 @@ def _lever(slug, host):
         sr = j.get("salaryRange") or {}
         desc = " ".join([j.get("descriptionPlain", ""), j.get("additionalPlain", "")] +
                         [strip_html(l.get("content")) + " " + l.get("text", "") for l in j.get("lists", [])])
-        yield Job("lever", slug, j.get("text", ""), j.get("hostedUrl", ""),
+        yield Job("lever", slug, j.get("text", ""), j.get("hostedUrl", ""), emp_type=cat.get("commitment") or "",
                   location=" / ".join(filter(None, locs)), description=desc,
                   remote_flag=(j.get("workplaceType") == "remote") if j.get("workplaceType") else None,
                   salary_currency=sr.get("currency", "") or "",
@@ -258,7 +259,7 @@ def fetch_ashby(slug):
         for c in comp.get("summaryComponents", []) or []:
             cur = c.get("currencyCode") or cur
         locs = [j.get("location", "")] + [s.get("location", "") for s in j.get("secondaryLocations", []) or []]
-        yield Job("ashby", slug, j.get("title", ""), j.get("jobUrl", ""),
+        yield Job("ashby", slug, j.get("title", ""), j.get("jobUrl", ""), emp_type=j.get("employmentType") or "",
                   location=" / ".join(filter(None, locs)),
                   description=j.get("descriptionPlain") or strip_html(j.get("descriptionHtml")),
                   remote_flag=j.get("isRemote"), salary_currency=cur,
@@ -269,7 +270,7 @@ def fetch_workable(slug):
     d = get_json(f"https://apply.workable.com/api/v1/widget/accounts/{slug}", params={"details": "true"})
     for j in (d or {}).get("jobs", []):
         loc = ", ".join(filter(None, [j.get("city"), j.get("state"), j.get("country")]))
-        yield Job("workable", slug, j.get("title", ""), j.get("url") or j.get("shortlink", ""),
+        yield Job("workable", slug, j.get("title", ""), j.get("url") or j.get("shortlink", ""), emp_type=str(j.get("employment_type") or j.get("type") or ""),
                   location=loc, description=strip_html(j.get("description")),
                   remote_flag=j.get("telecommuting"), posted=j.get("published_on", ""))
 
@@ -289,7 +290,7 @@ def fetch_smartrecruiters(slug):
                 secs = (det.get("jobAd") or {}).get("sections") or {}
                 desc = " ".join(strip_html((v or {}).get("text")) for v in secs.values())
             yield Job("smartrecruiters", slug, j.get("name", ""),
-                      f"https://jobs.smartrecruiters.com/{slug}/{j.get('id')}",
+                      f"https://jobs.smartrecruiters.com/{slug}/{j.get('id')}", emp_type=(j.get("typeOfEmployment") or {}).get("label", ""),
                       location=", ".join(filter(None, [loc.get("city"), loc.get("region"), loc.get("country")])),
                       description=desc, remote_flag=remote, posted=j.get("releasedDate", ""))
         if len(items) < 100:
@@ -301,7 +302,7 @@ def fetch_recruitee(slug):
     d = get_json(f"https://{slug}.recruitee.com/api/offers/")
     for j in (d or {}).get("offers", []):
         sal = j.get("salary") or {}
-        yield Job("recruitee", slug, j.get("title", ""), j.get("careers_url", ""),
+        yield Job("recruitee", slug, j.get("title", ""), j.get("careers_url", ""), emp_type=j.get("employment_type_code") or "",
                   location=j.get("location", "") or j.get("country", ""),
                   description=strip_html((j.get("description") or "") + " " + (j.get("requirements") or "")),
                   remote_flag=j.get("remote"), salary_currency=(sal.get("currency") or "") if isinstance(sal, dict) else "",
@@ -320,7 +321,7 @@ ATS_FETCHERS = {
 def fetch_remotive():
     d = get_json("https://remotive.com/api/remote-jobs")
     for j in (d or {}).get("jobs", []):
-        yield Job("remotive", j.get("company_name", ""), j.get("title", ""), j.get("url", ""),
+        yield Job("remotive", j.get("company_name", ""), j.get("title", ""), j.get("url", ""), emp_type=j.get("job_type") or "",
                   location=j.get("candidate_required_location", ""), description=strip_html(j.get("description")),
                   remote_flag=True, salary_text=j.get("salary", ""), posted=j.get("publication_date", ""))
 
@@ -329,7 +330,7 @@ def fetch_remoteok():
     d = get_json("https://remoteok.com/api")
     for j in (d or [])[1:]:
         sal = f"{j.get('salary_min','')}-{j.get('salary_max','')}" if j.get("salary_min") else ""
-        yield Job("remoteok", j.get("company", ""), j.get("position", ""), j.get("url", ""),
+        yield Job("remoteok", j.get("company", ""), j.get("position", ""), j.get("url", ""), emp_type=" ".join(j.get("tags") or []),
                   location=j.get("location", ""), description=strip_html(j.get("description")),
                   remote_flag=True, salary_currency="USD" if sal else "", salary_text=sal, posted=j.get("date", ""))
 
@@ -342,7 +343,7 @@ def fetch_himalayas(max_pages=60):
             break
         for j in jobs:
             yield Job("himalayas", j.get("companyName", ""), j.get("title", ""),
-                      j.get("applicationLink") or j.get("guid", ""),
+                      j.get("applicationLink") or j.get("guid", ""), emp_type=j.get("employmentType") or "",
                       location=", ".join(j.get("locationRestrictions") or []) or "Worldwide",
                       description=strip_html(j.get("description")), remote_flag=True,
                       salary_currency=j.get("currency") or "",
@@ -354,7 +355,7 @@ def fetch_himalayas(max_pages=60):
 def fetch_jobicy():
     d = get_json("https://jobicy.com/api/v2/remote-jobs", params={"count": 100})
     for j in (d or {}).get("jobs", []):
-        yield Job("jobicy", j.get("companyName", ""), j.get("jobTitle", ""), j.get("url", ""),
+        yield Job("jobicy", j.get("companyName", ""), j.get("jobTitle", ""), j.get("url", ""), emp_type=" ".join(j.get("jobType") or []) if isinstance(j.get("jobType"), list) else str(j.get("jobType") or ""),
                   location=j.get("jobGeo", ""), description=strip_html(j.get("jobDescription")),
                   remote_flag=True, salary_currency=j.get("salaryCurrency") or "",
                   salary_text=f"{j.get('annualSalaryMin','')}-{j.get('annualSalaryMax','')}" if j.get("annualSalaryMin") else "",
@@ -371,7 +372,7 @@ def fetch_wwr():
     for it in root.iter("item"):
         t = it.findtext("title", "")
         company, _, title = t.partition(":")
-        yield Job("weworkremotely", company.strip(), title.strip(), it.findtext("link", ""),
+        yield Job("weworkremotely", company.strip(), title.strip(), it.findtext("link", ""), emp_type=it.findtext("type", "") or "",
                   location=it.findtext("region", ""), description=strip_html(it.findtext("description")),
                   remote_flag=True, posted=it.findtext("pubDate", ""))
 
@@ -526,6 +527,29 @@ AI_BODY = re.compile(r"(?<![a-z])(llms?|large language models?|ai agents?|agenti
                      r"evals?|inference|genai|generative ai)(?![a-z])", re.I)
 
 
+def job_type(job: Job) -> str:
+    """Full-time / Part-time / Contract / Internship / Not stated, from the source's field, then the title, then the text."""
+    def norm(s):
+        s = (s or "").lower()
+        if re.search(r"intern", s): return "Internship"
+        if re.search(r"contract|freelanc|temporary|\btemp\b|c2c|1099|consult", s): return "Contract"
+        if re.search(r"part[-_ ]?time|parttime", s): return "Part-time"
+        if re.search(r"full[-_ ]?time|fulltime|permanent", s): return "Full-time"
+        return ""
+    t = norm(job.emp_type) or norm(job.title)
+    if t:
+        return t
+    body = (job.description or "")[:4000].lower()
+    if re.search(r"\b(this is a|as a|hired as an?|engagement as an?|position is an?) ?(independent )?(contract|contractor|freelance)", body) \
+            or re.search(r"\b(contract|freelance) (role|position|engagement|basis)\b", body):
+        return "Contract"
+    if re.search(r"\bpart[- ]time (role|position|basis)\b|\b\d{1,2}[-–]\d{1,2} hours (per|a) week\b", body):
+        return "Part-time"
+    if re.search(r"\bfull[- ]time\b", body):
+        return "Full-time"
+    return "Not stated"
+
+
 def classify(job: Job) -> Job:
     loc = (job.location or "").lower()
     head = loc + " " + job.title.lower()
@@ -595,6 +619,7 @@ def classify(job: Job) -> Job:
     elif len({m.group(1).lower() for m in AI_BODY.finditer(body)}) >= 3:
         score += 1; r.append("works on AI/LLM products")
 
+    job.emp_type = job_type(job)
     job.score, job.reasons = score, r
     return job
 
@@ -696,10 +721,10 @@ def scrape(args):
 
     with OUT_CSV.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["new", "score", "geo", "pay", "company", "title", "location", "salary", "source", "url", "why"])
+        w.writerow(["new", "score", "geo", "pay", "type", "company", "title", "location", "salary", "source", "url", "why"])
         newkeys = {j.key for j in new}
         for j in jobs:
-            w.writerow(["NEW" if j.key in newkeys else "", j.score, j.geo, j.pay, j.company, j.title,
+            w.writerow(["NEW" if j.key in newkeys else "", j.score, j.geo, j.pay, j.emp_type, j.company, j.title,
                         j.location, j.salary_text, j.source, j.url, "; ".join(j.reasons)])
     # JSON for the dashboard: current matches + first-seen date from the DB
     first = dict(con.execute("SELECT key, first_seen FROM jobs").fetchall())
@@ -708,7 +733,7 @@ def scrape(args):
         "sources_scraped": len(tasks), "jobs_scanned": len(best),
         "jobs": [{"company": j.company, "title": j.title, "url": j.url, "location": j.location[:120],
                   "geo": j.geo, "pay": j.pay, "score": j.score, "salary": j.salary_text,
-                  "source": j.source, "why": "; ".join(j.reasons),
+                  "source": j.source, "why": "; ".join(j.reasons), "type": j.emp_type,
                   "first_seen": time.strftime("%Y-%m-%d", time.gmtime(first.get(j.key, now)))}
                  for j in jobs],
     }
