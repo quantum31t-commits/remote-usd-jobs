@@ -1,0 +1,14 @@
+name: probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          set -x
+          UA="Mozilla/5.0 (personal job search script)"
+          curl -s -A "$UA" https://index.commoncrawl.org/collinfo.json | head -c 300; echo
+          curl -s -A "$UA" -w '\nHTTP %{http_code}\n' "https://index.commoncrawl.org/CC-MAIN-2026-47-index?url=jobs.ashbyhq.com/*&showNumPages=true&output=json" | head -c 400; echo
+          curl -s -A "$UA" -w '\nHTTP %{http_code}\n' "https://index.commoncrawl.org/CC-MAIN-2026-47-index?url=jobs.ashbyhq.com/*&output=json&fl=url&page=0" | head -c 600; echo
+          curl -s -A "$UA" -w '\nHTTP %{http_code}\n' "https://web.archive.org/cdx/search/cdx?url=jobs.ashbyhq.com/&matchType=prefix&fl=original&collapse=urlkey&limit=20&from=2025" | head -c 1500; echo
+          curl -s -A "$UA" -w '\nHTTP %{http_code}\n' "https://web.archive.org/cdx/search/cdx?url=jobs.ashbyhq.com/&matchType=prefix&showNumPages=true" ; echo
