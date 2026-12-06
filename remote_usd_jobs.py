@@ -765,16 +765,31 @@ def scrape(args):
     tasks += [(f, None) for f in AGGREGATORS]
 
     dead = set()
+    deadline = time.time() + args.max_minutes * 60
+    health = {}                     # per source: boards tried, failed, skipped, jobs
+    hlock = threading.Lock()
+
+    def note(src, **inc):
+        with hlock:
+            h = health.setdefault(src, {"boards": 0, "failed": 0, "skipped": 0, "jobs": 0})
+            for k, v in inc.items():
+                h[k] += v
 
     def run(fn, slug):
+        src = fn.__name__.replace("fetch_", "")
+        if time.time() > deadline:   # time budget: leave the rest for tomorrow rather than lose today's results
+            note(src, skipped=1)
+            return []
         _local.status = None
         try:
             out = list(fn(slug) if slug is not None else fn())
         except Exception as e:  # one broken board never kills the run
-            print(f"  ! {fn.__name__}({slug}): {e}", file=sys.stderr)
+            print(f"  ! {src}({slug}): {type(e).__name__}: {e}", file=sys.stderr)
+            note(src, boards=1, failed=1)
             return []
         if slug is not None and not out and _local.status == 404:
-            dead.add(f"{fn.__name__.replace('fetch_', '')}:{slug}")
+            dead.add(f"{src}:{slug}")
+        note(src, boards=1, jobs=len(out), failed=int(not out and _local.status not in (None, 200, 404)))
         return out
 
     jobs: list[Job] = []
@@ -799,6 +814,13 @@ def scrape(args):
         jobs = [j for j in jobs if title_ok(j.title, kw, exclude)]
     enrich_greenhouse_pay(jobs, args.workers)
     jobs = [classify(j) for j in jobs]
+    if args.audit:
+        Path(args.audit).write_text(json.dumps([{
+            "source": j.source, "company": j.company, "title": j.title, "url": j.url, "location": j.location,
+            "remote_flag": j.remote_flag, "geo": j.geo, "pay": j.pay, "type": j.emp_type, "salary": j.salary_text,
+            "currency": j.salary_currency, "score": j.score, "why": j.reasons,
+            "text": (j.description or "")[:2500]} for j in jobs], ensure_ascii=False, indent=0))
+        print(f"  audit: {len(jobs)} classified jobs → {args.audit}", file=sys.stderr)
 
     # de-dupe the same role seen on an ATS and an aggregator (company+title)
     best = {}
@@ -807,6 +829,19 @@ def scrape(args):
         if k not in best or j.score > best[k].score:
             best[k] = j
     jobs = sorted((j for j in best.values() if j.score >= args.min_score), key=lambda j: -j.score)
+
+    # health: a remote-job site that returns nothing, or many failing boards, usually means its API changed
+    warnings = []
+    for src, h in sorted(health.items()):
+        if src not in ATS_FETCHERS and h["jobs"] == 0:
+            warnings.append(f"{src} returned no jobs")
+        elif src in ATS_FETCHERS and h["boards"] >= 20 and h["jobs"] == 0:
+            warnings.append(f"all {h['boards']} {src} boards returned no jobs")
+        if h["skipped"]:
+            warnings.append(f"{h['skipped']} {src} boards skipped (time budget)")
+    for w in warnings:
+        print(f"  WARNING: {w}", file=sys.stderr)
+    print("  sources: " + ", ".join(f"{s} {h['jobs']} jobs/{h['boards']} boards" for s, h in sorted(health.items())), file=sys.stderr)
 
     con, now, new = db(), time.time(), []
     for j in jobs:
@@ -830,7 +865,8 @@ def scrape(args):
     first = dict(con.execute("SELECT key, first_seen FROM jobs").fetchall())
     payload = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
-        "sources_scraped": len(tasks), "jobs_scanned": len(best),
+        "sources_scraped": len(tasks), "jobs_scanned": len(best), "health": health,
+        "warnings": warnings,
         "jobs": [{"company": j.company, "title": j.title, "url": j.url, "location": j.location[:120],
                   "geo": j.geo, "pay": j.pay, "score": j.score, "salary": j.salary_text,
                   "source": j.source, "why": "; ".join(j.reasons), "type": j.emp_type,
@@ -857,6 +893,8 @@ def main():
     s.add_argument("--min-score", type=int, default=3)
     s.add_argument("--workers", type=int, default=16)
     s.add_argument("--limit", type=int, help="only first N companies (for testing)")
+    s.add_argument("--max-minutes", type=float, default=150, help="stop starting new boards after this long")
+    s.add_argument("--audit", help="also write every classified job with its text to this JSON file")
     a = ap.parse_args()
     discover() if a.cmd == "discover" else scrape(a)
 
