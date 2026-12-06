@@ -642,7 +642,7 @@ def job_type(job: Job) -> str:
         if re.search(r"part[-_ ]?time|parttime", s): return "Part-time"
         if re.search(r"full[-_ ]?time|fulltime|permanent", s): return "Full-time"
         return ""
-    t = norm(job.emp_type) or norm(job.title)
+    t = norm(job.title) or norm(job.emp_type)      # "Software Engineer Intern" beats a site's default "Full-Time"
     if t:
         return t
     body = (job.description or "")[:4000].lower()
@@ -669,10 +669,14 @@ nigeria north macedonia norway oman pakistan panama papua paraguay peru philippi
 russia rwanda saudi arabia senegal serbia seychelles sierra leone singapore slovakia slovenia somalia south africa south korea
 korea spain sri lanka sudan suriname sweden switzerland syria taiwan tajikistan tanzania thailand togo trinidad tunisia turkey
 turkiye turkmenistan uganda ukraine united arab emirates uae united kingdom uk england scotland wales uruguay uzbekistan
-venezuela vietnam yemen zambia zimbabwe"""
+venezuela vietnam yemen zambia zimbabwe barbados bermuda cayman curacao curaçao aruba türkiye réunion guam greenland
+faroe samoa tonga vanuatu palau micronesia kiribati nauru tuvalu timor eritrea gibraltar palestine martinique guadeloupe
+anguilla montserrat"""
 _MULTI = [n for n in ("cape verde|costa rica|czech republic|dominican republic|el salvador|hong kong|ivory coast|new zealand|"
           "north macedonia|papua|puerto rico|saudi arabia|sierra leone|south africa|south korea|sri lanka|united arab emirates|"
-          "united kingdom").split("|")]
+          "united kingdom|south sudan|central african republic|equatorial guinea|san marino|isle of man|"
+          "virgin islands|new caledonia|french polynesia|solomon islands|marshall islands|saint lucia|saint kitts|"
+          "st\\. lucia|st\\. kitts|sao tome|são tomé|cote d.ivoire|côte d.ivoire").split("|")]
 _SINGLE = [w for w in _COUNTRY_NAMES.split() if not any(w in m.split() for m in _MULTI)]
 OTHER_COUNTRY = re.compile(r"\b(" + "|".join(sorted(_MULTI + _SINGLE, key=len, reverse=True)) + r")\b")
 US_PLACE = re.compile(
@@ -738,8 +742,17 @@ def classify(job: Job) -> Job:
     # Hacker News has no location field: its "location" is the header line, which also holds the title
     where_text = job.location if job.source != "hn" else re.sub(r"https?://\S+", "", job.location)
     limited = where_limited(where_text)
+    title_limited = None
+    if job.source != "hn":
+        # a place named in the title's brackets or after its last dash: "Junior Software Engineer (Argentina)"
+        bits = re.findall(r"\(([^)]*)\)", job.title) + re.findall(r"[-–|]\s*([^-–|()]+)$", job.title)
+        for b in bits:
+            if not _any(GEO_OPEN, b.lower()) and not _any(GEO_REGION, b.lower()):
+                title_limited = where_limited(b) or title_limited
 
-    if _any(GEO_OPEN, loc) and not body_limit:
+    if title_limited and not _any(GEO_REGION, loc):
+        job.geo, score = "blocked", score - 6; r.append(f"title limits it to {title_limited}")
+    elif _any(GEO_OPEN, loc) and not body_limit:
         job.geo, score = "worldwide", score + 4; r.append("location says worldwide/anywhere")
     elif _any(GEO_OPEN, loc):
         job.geo, score = "likely-blocked", score - 3
@@ -808,7 +821,15 @@ def db():
     return con
 
 
-DEFAULT_EXCLUDE = "manager,director,head of,vp,vice president,chief,cto,cio,ciso,svp,evp"
+DEFAULT_EXCLUDE = ("manager,director,head of,vp,vice president,chief,cto,cio,ciso,svp,evp,"
+                   # engineer titles that are not software work
+                   "sales,support,customer success,presales,pre-sales,value engineer,solutions engineer,solutions consultant,"
+                   "field engineer,civil,mechanical,electrical,hardware,structural,manufacturing,process engineer,chemical,"
+                   "network engineer,recruiter,trainer,trainers,marketer,marketing,account executive,writer,annotator,"
+                   "tutor,translator,real estate")
+# a kept title must name a technical role; AI words alone ("AI Trainer", "AI Marketer") are not enough
+ROLE_WORDS = re.compile(r"(?<![a-z])(engineer\w*|developer|programmer|swe|sde|architect|scientist|researcher|devops|sre|"
+                        r"mlops|full[- ]?stack|back[- ]?end|front[- ]?end|coder|data engineer\w*|ml|technologist)(?![a-z])", re.I)
 
 
 def _kw_rx(k: str) -> str:
@@ -820,6 +841,8 @@ def _kw_rx(k: str) -> str:
 def title_ok(title: str, kw: list[str], exclude: list[str]) -> bool:
     t = title.lower()
     if kw and not any(re.search(_kw_rx(k), t) for k in kw):
+        return False
+    if not ROLE_WORDS.search(t):
         return False
     return not any(re.search(_kw_rx(k) + r"(?![a-z])", t) for k in exclude)
 

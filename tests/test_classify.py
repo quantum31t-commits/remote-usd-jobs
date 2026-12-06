@@ -115,7 +115,7 @@ def test_other_country_location_is_restricted():
 @pytest.mark.parametrize("loc", [
     "Remote, AMER", "North America", "Europe", "Remote, EMEA", "Remote (U.S.)", "REMOTE US",
     "Remote (California, Washington, and Oregon Only)", "Jamaica", "Remote, San Francisco, CA, US",
-    "San Francisco Bay Area or Remote (West Coast)", "Colorado, USA, Remote", "Sweden (Remote)", "Remote - Colombia",
+    "San Francisco Bay Area or Remote (West Coast)", "Barbados", "Türkiye", "Colorado, USA, Remote", "Sweden (Remote)", "Remote - Colombia",
     "Austin; Boston; Chicago; Miami; New York City", "Remote, LATAM", "Remote - UK", "Toronto, ON (Remote)",
     "Remote, Portland, OR",
 ])
@@ -204,6 +204,14 @@ def test_job_type(kw, expected):
     ("Senior Paid Media Manager", False), ("Dental Field Trainer - Chicago", False),
     ("Engineering Manager", False), ("Head of AI", False), ("Director, GTM AI Engineering", False),
     ("Staff Editor, Daily Desk", False), ("Marketing Lead HeyBrain - Asia", False),
+    # from the audit: AI words without a technical role, and non-software "engineer" roles
+    ("AI Trainers Network - Latvian", False), ("AI Marketer", False), ("Real Estate Agent", False),
+    ("Senior Technical Support Engineer", False), ("Senior Value Engineer", False), ("Solutions Engineer, APAC", False),
+    ("Customer Success Engineer, India", False), ("Senior Civil Engineer-Federal Projects", False),
+    ("Hardware Engineer - Power Electronics", False), ("Network Engineer", False),
+    ("Forward Deployed Engineer", True), ("Machine Learning Engineer", True), ("Site Reliability Engineer, Sr. SRE", True),
+    ("Senior Infrastructure Engineer", True), ("Applied Scientist, LLM", True), ("Claude Automation AI Engineer", True),
+    ("SDK Engineer - Python", True), ("Senior Data Engineer", True), ("AI Agent Developer", True),
 ])
 def test_title_filter(title, ok):
     assert r.title_ok(title, KW, EX) is ok
@@ -235,3 +243,16 @@ def test_apac_in_title_does_not_override_specific_countries():
 def test_mojibake_repaired():
     j = r.Job("remoteok", "acme", "Senior Engineer \u00e2\u0080\u0093 Platform", "u", location="Remote \u00e2\u0080\u0093 Worldwide")
     assert j.title == "Senior Engineer – Platform" and j.location == "Remote – Worldwide"
+
+
+def test_country_in_title_limits():
+    assert job(title="Junior Software Engineer (Argentina)", location="Anywhere in the World", source="weworkremotely").geo == "blocked"
+    j = job(title="Junior Software Engineer (Argentina)", location="Remote", source="weworkremotely")
+    assert j.geo == "blocked"
+    assert job(title="Backend Engineer - Brazil", location="Remote", source="weworkremotely").geo == "blocked"
+    assert job(title="Backend Engineer (Remote, India)", location="Remote", source="weworkremotely").geo == "region-ok"
+    assert job(title="Backend Engineer (Python)", location="Remote, Global", source="ashby").geo == "worldwide"
+
+
+def test_intern_title_beats_site_type():
+    assert job(title="Software Engineer Intern", location="Remote, Global", emp_type="Full-Time").emp_type == "Internship"
