@@ -2,7 +2,7 @@ name: audit classifications
 on:
   push:
     branches: [audit]
-    paths: [remote_usd_jobs.py, .github/workflows/audit.yml]
+    paths: [remote_usd_jobs.py, check_sources.py, tests/**, .github/workflows/audit.yml]
 permissions:
   contents: write
 jobs:
@@ -13,7 +13,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install requests
+      - run: pip install requests pytest
+      - run: python -m pytest -q tests
+      - run: python check_sources.py
+        continue-on-error: true
       - run: |
           cp companies.txt /tmp/c && mv jobs.sqlite /tmp/ 2>/dev/null || true
           python remote_usd_jobs.py scrape --workers 32 --min-score -99 --max-minutes 30 --audit audit.json \

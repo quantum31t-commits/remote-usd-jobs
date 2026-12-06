@@ -235,7 +235,10 @@ def _workplace(kind, is_remote=None):
 def fetch_greenhouse(slug):
     d = get_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", params={"content": "true"})
     for j in (d or {}).get("jobs", []):
-        yield Job("greenhouse", slug, j.get("title", ""), j.get("absolute_url", ""), ext_id=str(j.get("id", "")),
+        meta = {str(m.get("name", "")).lower(): m.get("value") for m in (j.get("metadata") or []) if isinstance(m, dict)}
+        gh_type = next((str(v) for k, v in meta.items() if v and any(w in k for w in ("employment", "job type", "commitment",
+                                                                                       "worker type", "time type"))), "")
+        yield Job("greenhouse", slug, j.get("title", ""), j.get("absolute_url", ""), ext_id=str(j.get("id", "")), emp_type=gh_type,
                   location=(j.get("location") or {}).get("name", ""),
                   description=strip_html(j.get("content")), posted=j.get("updated_at", ""))
 
@@ -452,7 +455,7 @@ PAY_CONTRACT = [r"\bcontractor\b", r"\bindependent contract", r"\bdeel\b", r"\bo
                 r"\bemployer of record\b", r"\beor\b", r"\bpapaya global\b", r"\brippling\b", r"\bvelocity global\b",
                 r"\bglobalization partners\b", r"\bmultiplier\b"]
 PAY_INR = [r"₹", r"\binr\b", r"\blpa\b", r"\blakhs?\b", r"\bctc\b", r"\bper annum\b.*\b(lakh|inr)"]
-INDIA_ENTITY = [r"\bprivate limited\b", r"\bpvt\.? ltd\b", r"\bindia office\b", r"\bhybrid\b"]
+INDIA_ENTITY = [r"\bprivate limited\b", r"\bpvt\.? ltd\b", r"\bindia office\b"]
 
 
 # --- salary extraction -------------------------------------------------------
@@ -617,6 +620,64 @@ def job_type(job: Job) -> str:
     return "Not stated"
 
 
+# --- places that limit a remote role to somewhere other than India -----------------------------------
+_COUNTRY_NAMES = """afghanistan albania algeria andorra angola antigua argentina armenia australia austria azerbaijan bahamas
+bahrain belarus belgium belize benin bhutan bolivia bosnia botswana brazil brunei bulgaria burkina burundi cambodia cameroon
+canada cape verde chad chile china colombia comoros congo costa rica croatia cuba cyprus czechia czech republic denmark
+djibouti dominica dominican republic ecuador egypt el salvador estonia eswatini ethiopia fiji finland france gabon gambia
+georgia germany ghana greece grenada guatemala guinea guyana haiti honduras hong kong hungary iceland indonesia iran iraq
+ireland israel italy ivory coast jamaica japan jordan kazakhstan kenya kosovo kuwait kyrgyzstan laos latvia lebanon lesotho
+liberia libya liechtenstein lithuania luxembourg macau madagascar malawi malaysia maldives mali malta mauritania mauritius
+mexico moldova monaco mongolia montenegro morocco mozambique myanmar namibia nepal netherlands new zealand nicaragua niger
+nigeria north macedonia norway oman pakistan panama papua paraguay peru philippines poland portugal puerto rico qatar romania
+russia rwanda saudi arabia senegal serbia seychelles sierra leone singapore slovakia slovenia somalia south africa south korea
+korea spain sri lanka sudan suriname sweden switzerland syria taiwan tajikistan tanzania thailand togo trinidad tunisia turkey
+turkiye turkmenistan uganda ukraine united arab emirates uae united kingdom uk england scotland wales uruguay uzbekistan
+venezuela vietnam yemen zambia zimbabwe"""
+_MULTI = [n for n in ("cape verde|costa rica|czech republic|dominican republic|el salvador|hong kong|ivory coast|new zealand|"
+          "north macedonia|papua|puerto rico|saudi arabia|sierra leone|south africa|south korea|sri lanka|united arab emirates|"
+          "united kingdom").split("|")]
+_SINGLE = [w for w in _COUNTRY_NAMES.split() if not any(w in m.split() for m in _MULTI)]
+OTHER_COUNTRY = re.compile(r"\b(" + "|".join(sorted(_MULTI + _SINGLE, key=len, reverse=True)) + r")\b")
+US_PLACE = re.compile(
+    r"(?<![a-z])(united states|usa|u\.s\.a?\.?|us|america|americas|amer|north america|nyc|new york|san francisco|sf bay|bay area|"
+    r"seattle|austin|boston|chicago|los angeles|denver|atlanta|miami|dallas|houston|portland|philadelphia|washington,? d\.?c|"
+    r"west coast|east coast|pacific time|eastern time|central time|alabama|alaska|arizona|arkansas|california|colorado|"
+    r"connecticut|delaware|florida|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|"
+    r"michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|north carolina|"
+    r"north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|"
+    r"virginia|washington|west virginia|wisconsin|wyoming)(?![a-z])")
+US_STATE_CODE = re.compile(r",\s*(A[LKZR]|C[AOT]|D[EC]|FL|GA|HI|I[DLNA]|K[SY]|LA|M[EDAINSOT]|N[EVHJMYCD]|O[HKR]|PA|RI|S[CD]|"
+                           r"T[NX]|UT|V[TA]|W[AVIY])\b")
+OTHER_REGION = re.compile(r"\b(europe|european union|eu|emea|eea|cet|cest|gmt\+?[0-2]?\b|uk|latam|latin america|south america|"
+                          r"central america|caribbean|nordics?|dach|benelux|baltics?|middle east|mena|africa|oceania|anz|"
+                          r"london|berlin|paris|amsterdam|dublin|madrid|barcelona|lisbon|warsaw|munich|stockholm|zurich|"
+                          r"toronto|vancouver|montreal|sydney|melbourne|tokyo|seoul|tel aviv|s[aã]o paulo|mexico city|"
+                          r"buenos aires|bogot[aá]|cape town|lagos|nairobi|dubai)\b")
+# words in a description that keep a role to one country even when its location says "anywhere"
+BODY_LIMIT = [
+    r"\b(must|need to|required to|should) (be |currently )?(reside|live|be based|be located|be authorized|have (the )?(legal )?right)\b[^.]{0,60}\b(us|u\.s\.|usa|united states|canada|uk|united kingdom|europe|eu|e\.u\.)\b",
+    r"\b(authorized|authorization|eligible|eligibility) to work in the (us|u\.s\.|united states|uk|united kingdom|eu)\b",
+    r"\b(us|u\.s\.) (citizens?|persons?|citizenship)\b", r"\bsecurity clearance\b", r"\bfedramp\b", r"\bitar\b",
+    r"\bgreen card\b", r"\bw-?2 (employees?|only|position)\b",
+    r"\b(open|available) (only )?to (candidates|applicants|residents) (in|of|located in|based in) (the )?(us|u\.s\.|united states|canada|uk|europe|eu|latam|latin america)\b",
+    r"\b(us|u\.s\.|usa|united states|canada|uk|eu|europe|emea|latam|north america)[- ]?(only|based)\b",
+    r"\bremote\s*[-–(,:]\s*(us|usa|u\.s\.|united states|canada|uk|europe|emea|latam)\b",
+    r"\bwithin the (us|u\.s\.|united states|uk|eu)\b",
+]
+
+
+def where_limited(loc_raw: str) -> str | None:
+    """If a location names somewhere other than India/APAC (a country, region, US state or city), say where."""
+    loc = loc_raw.lower()
+    for rx in (US_PLACE, OTHER_REGION, OTHER_COUNTRY):
+        m = rx.search(loc)
+        if m:
+            return m.group(1)
+    m = US_STATE_CODE.search(loc_raw)
+    return m.group(1) if m else None
+
+
 def classify(job: Job) -> Job:
     loc = (job.location or "").lower()
     head = loc + " " + job.title.lower()
@@ -625,7 +686,7 @@ def classify(job: Job) -> Job:
     r = []
     score = 0
 
-    is_remote = job.remote_flag is True or "remote" in head or job.source in {
+    is_remote = job.remote_flag is True or "remote" in head or bool(_any(GEO_OPEN, loc)) or job.source in {
         "remotive", "remoteok", "himalayas", "jobicy", "weworkremotely"} or (
         job.remote_flag is None and re.search(r"\b(this (is a|role is|position is)( fully)? remote|fully remote|100% remote|"
                                               r"remote[- ](first|friendly) (company|team|role)|work remotely from)\b", body[:4000]))
@@ -637,27 +698,28 @@ def classify(job: Job) -> Job:
 
     open_hits = _any(GEO_OPEN_BODY, body)
     region_hits = _any(GEO_REGION_BODY, body)
-    block_loc = _any(GEO_BLOCK, head)
-    block_body = _any(GEO_BLOCK, body)
+    body_limit = _any(BODY_LIMIT, body)
+    # Hacker News has no location field: its "location" is the header line, which also holds the title
+    where_text = job.location if job.source != "hn" else re.sub(r"https?://\S+", "", job.location)
+    limited = where_limited(where_text)
 
-    other_country = _any(COUNTRIES, loc)
-    if _any(GEO_OPEN, loc):
+    if _any(GEO_OPEN, loc) and not body_limit:
         job.geo, score = "worldwide", score + 4; r.append("location says worldwide/anywhere")
-    elif _any(GEO_REGION, head):
+    elif _any(GEO_OPEN, loc):
+        job.geo, score = "likely-blocked", score - 3
+        r.append("location says worldwide but text limits it: " + re.sub(r"\\[a-z]|[()?\[\]|^$]", "", body_limit[0])[:40])
+    elif _any(GEO_REGION, loc):
         job.geo, score = "region-ok", score + 3; r.append("location names APAC/India")
-    elif block_loc:
-        job.geo, score = "blocked", score - 6; r.append("location restricted: " + block_loc[0])
-    elif other_country:
-        job.geo, score = "likely-blocked", score - 3; r.append("location names another country")
+    elif limited:
+        job.geo, score = "blocked", score - 6; r.append(f"location limited to {limited}")
+    elif _any(GEO_REGION, job.title.lower()):
+        job.geo, score = "region-ok", score + 3; r.append("title names APAC/India")
+    elif body_limit:
+        job.geo, score = "likely-blocked", score - 3; r.append("text limits who can apply")
     elif open_hits or region_hits:
-        job.geo, score = "body-ok", score + 2; r.append("description mentions worldwide/APAC/India")
+        job.geo, score = "body-ok", score + 2; r.append("description says worldwide/APAC/India")
     else:
         job.geo, score = "unclear", score + 0; r.append("remote, region not stated")
-
-    if block_body and job.geo not in ("worldwide", "region-ok", "likely-blocked"):
-        score -= 3; r.append("body restriction: " + block_body[0][:40])
-        if job.geo == "unclear":
-            job.geo = "likely-blocked"
 
     # pay
     usd_struct = job.salary_currency.upper() == "USD"
