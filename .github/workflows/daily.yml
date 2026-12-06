@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: "30 0 * * *"   # 06:00 IST every day
   workflow_dispatch:        # "Run workflow" button for manual runs
+    inputs:
+      discover:
+        description: "Refresh the company list first (auto = Sundays or when the list is small)"
+        default: "auto"
+        type: choice
+        options: [auto, always, skip]
 
 permissions:
   contents: write
@@ -26,7 +32,8 @@ jobs:
       # Refresh the company list from Common Crawl on Sundays, or on the very first run
       - name: Discover companies
         run: |
-          if [ "$(wc -l < companies.txt)" -lt 1000 ] || [ "$(date -u +%a)" = "Sun" ]; then
+          MODE="${{ inputs.discover || 'auto' }}"
+          if [ "$MODE" = "always" ] || { [ "$MODE" = "auto" ] && { [ "$(wc -l < companies.txt)" -lt 1000 ] || [ "$(date -u +%a)" = "Sun" ]; }; }; then
             DISCOVER_MINUTES=60 python remote_usd_jobs.py discover
           fi
 
