@@ -246,6 +246,24 @@ def _workplace(kind, is_remote=None):
     return is_remote if isinstance(is_remote, bool) else None
 
 
+# ISO 3166 country codes, for boards that give "city, region, cc" (SmartRecruiters, Recruitee)
+ISO2 = dict(x.split(" ", 1) for x in """ae United Arab Emirates|ar Argentina|at Austria|au Australia|ba Bosnia|bd Bangladesh|be Belgium|
+bg Bulgaria|bh Bahrain|bo Bolivia|br Brazil|by Belarus|ca Canada|ch Switzerland|cl Chile|cn China|co Colombia|cr Costa Rica|
+cy Cyprus|cz Czechia|de Germany|dk Denmark|do Dominican Republic|dz Algeria|ec Ecuador|ee Estonia|eg Egypt|es Spain|fi Finland|
+fr France|gb United Kingdom|ge Georgia|gh Ghana|gr Greece|gt Guatemala|hk Hong Kong|hn Honduras|hr Croatia|hu Hungary|
+id Indonesia|ie Ireland|il Israel|in India|iq Iraq|is Iceland|it Italy|jm Jamaica|jo Jordan|jp Japan|ke Kenya|kh Cambodia|
+kr South Korea|kw Kuwait|kz Kazakhstan|lb Lebanon|lk Sri Lanka|lt Lithuania|lu Luxembourg|lv Latvia|ma Morocco|md Moldova|
+me Montenegro|mk North Macedonia|mt Malta|mu Mauritius|mx Mexico|my Malaysia|ng Nigeria|ni Nicaragua|nl Netherlands|no Norway|
+np Nepal|nz New Zealand|om Oman|pa Panama|pe Peru|ph Philippines|pk Pakistan|pl Poland|pr Puerto Rico|pt Portugal|py Paraguay|
+qa Qatar|ro Romania|rs Serbia|ru Russia|sa Saudi Arabia|se Sweden|sg Singapore|si Slovenia|sk Slovakia|sv El Salvador|th Thailand|
+tn Tunisia|tr Türkiye|tw Taiwan|tz Tanzania|ua Ukraine|ug Uganda|uk United Kingdom|us United States|uy Uruguay|uz Uzbekistan|
+ve Venezuela|vn Vietnam|za South Africa|zm Zambia|zw Zimbabwe""".replace("\n", "").split("|"))
+
+
+def country_name(code: str | None) -> str:
+    return ISO2.get((code or "").strip().lower(), code or "")
+
+
 def fetch_greenhouse(slug):
     d = get_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", params={"content": "true"})
     for j in (d or {}).get("jobs", []):
@@ -325,7 +343,7 @@ def fetch_smartrecruiters(slug):
                 desc = " ".join(strip_html((v or {}).get("text")) for v in secs.values())
             yield Job("smartrecruiters", slug, j.get("name", ""),
                       f"https://jobs.smartrecruiters.com/{slug}/{j.get('id')}", emp_type=(j.get("typeOfEmployment") or {}).get("label", ""),
-                      location=", ".join(filter(None, [loc.get("city"), loc.get("region"), loc.get("country")])),
+                      location=("Remote, " if remote else "") + ", ".join(filter(None, [loc.get("city"), country_name(loc.get("country"))])),
                       description=desc, remote_flag=remote, posted=j.get("releasedDate", ""))
         if len(items) < 100:
             break
@@ -337,7 +355,8 @@ def fetch_recruitee(slug):
     for j in (d or {}).get("offers", []):
         sal = j.get("salary") or {}
         yield Job("recruitee", slug, j.get("title", ""), j.get("careers_url", ""), emp_type=j.get("employment_type_code") or "",
-                  location=j.get("location", "") or j.get("country", ""),
+                  location=", ".join(filter(None, [("Remote" if j.get("remote") else ""), j.get("city") or "",
+                                                   j.get("country") or country_name(j.get("country_code"))])) or j.get("location", ""),
                   description=strip_html((j.get("description") or "") + " " + (j.get("requirements") or "")),
                   remote_flag=j.get("remote"), salary_currency=(sal.get("currency") or "") if isinstance(sal, dict) else "",
                   posted=j.get("published_at", ""))
@@ -468,7 +487,10 @@ GEO_OPEN_BODY = [  # stronger phrases needed inside a description ("global compa
 ]
 GEO_REGION = [r"\bapac\b", r"\basia\b", r"\bindia\b", r"\bist\b", r"utc ?\+ ?5:?30", r"gmt ?\+ ?5:?30",
               r"\bsouth asia\b", r"\basia[- ]pacific\b",
-              r"\b(bengaluru|bangalore|hyderabad|pune|mumbai|delhi|chennai|gurgaon|gurugram|noida)\b"]
+              r"\b(bengaluru|bangalore|hyderabad|pune|mumbai|delhi|new delhi|ncr|chennai|gurgaon|gurugram|noida|kolkata|"
+              r"ahmedabad|jaipur|kochi|cochin|coimbatore|indore|chandigarh|mohali|thiruvananthapuram|trivandrum|mysuru|mysore|"
+              r"nagpur|lucknow|bhubaneswar|visakhapatnam|vizag|vadodara|surat|goa|gandhinagar|navi mumbai|thane|madurai|"
+              r"vijayawada|nashik|bhopal|dehradun|kanpur|ludhiana|mangaluru|mangalore|hubli|guwahati|ranchi|patna|raipur)\b"]
 GEO_REGION_BODY = [r"\bapac\b", r"\basia[- ]pacific\b", r"utc ?\+ ?5:?30", r"gmt ?\+ ?5:?30",
                    r"\b(based|located|reside|residing|candidates) in india\b", r"\bindia[- ]based\b",
                    r"\b(including|such as|e\.g\.,?) [^.]{0,40}\bindia\b", r"\bist (hours|time ?zone)\b"]
@@ -707,15 +729,38 @@ BODY_LIMIT = [
 ]
 
 
-def where_limited(loc_raw: str) -> str | None:
-    """If a location names somewhere other than India/APAC (a country, region, US state or city), say where."""
+GENERIC_LOC = re.compile(r"\b(remote|remotely|fully|100%|work from home|wfh|home[- ]?based|home|flexible|distributed|virtual|"
+                         r"telecommute|telework|anywhere|any|location|locations|multiple|various|job|position|opportunity|"
+                         r"based|first|friendly|or|and|only|n/?a|tbd|global|worldwide|world|the|in|of|from|team|office|"
+                         r"time ?zones?|utc|gmt|[+-]?\d+)\b", re.I)
+
+
+def where_limited(loc_raw: str, loose: bool = True) -> str | None:
+    """If a location names somewhere other than India/APAC (a country, region, US state or city), say where.
+    Anything left once generic words ("Remote", "Flexible", "Home-based") are removed is taken as a place,
+    so office cities nobody listed ("Milan", "Groningen") still count."""
     loc = loc_raw.lower()
     for rx in (US_PLACE, OTHER_REGION, OTHER_COUNTRY):
         m = rx.search(loc)
         if m:
             return m.group(1)
     m = US_STATE_CODE.search(loc_raw)
-    return m.group(1) if m else None
+    if m:
+        return m.group(1)
+    if not loose:
+        return None
+    rest = re.sub(r"[^\w\s]", " ", GENERIC_LOC.sub(" ", loc_raw))
+    rest = re.sub(r"\s+", " ", rest).strip()
+    return rest if len(rest) >= 3 else None
+
+
+GEO_STRONG = re.compile(r"\b(world\s?wide|global(ly)?|anywhere in the world|any country|earth)\b", re.I)
+US_SIGNALS = [r"\b401\(?k\)?", r"\bmedical,? dental,? (and|&) vision\b", r"\bw-?2\b", r"\bus (time ?zones?|hours|holidays)\b",
+              r"\b(est|edt|pst|pdt|cst|et|pt|ct|mt)\b[^.]{0,20}\b(hours|time ?zone|overlap)\b", r"\bhsa\b|\bfsa\b",
+              r"\bstate of residence\b", r"\b(eligible|hire|hiring|employ) (in|from) (all|the following|these) (50 )?states\b",
+              r"\bcolorado|california|new york city|washington state\b[^.]{0,40}\b(pay|salary|range)\b",
+              r"\b(pay|salary) (range|transparency)\b[^.]{0,80}\b(us|u\.s\.|united states)\b"]
+LOCATION_LINE = re.compile(r"\b(?:locations?|based in|office)\s*:\s*([^\n.|]{2,120})", re.I)
 
 
 def classify(job: Job) -> Job:
@@ -748,27 +793,42 @@ def classify(job: Job) -> Job:
         bits = re.findall(r"\(([^)]*)\)", job.title) + re.findall(r"[-–|]\s*([^-–|()]+)$", job.title)
         for b in bits:
             if not _any(GEO_OPEN, b.lower()) and not _any(GEO_REGION, b.lower()):
-                title_limited = where_limited(b) or title_limited
+                title_limited = where_limited(b, loose=False) or title_limited
+
+    # a "Location: San Francisco, CA" line inside the description (common on We Work Remotely re-posts)
+    body_place = None
+    for m in LOCATION_LINE.finditer(job.description or ""):
+        frag = m.group(1)
+        if not GEO_STRONG.search(frag) and not _any(GEO_REGION, frag.lower()):
+            body_place = where_limited(frag) or body_place
+            if body_place:
+                break
+    us_signals = sum(1 for rx in US_SIGNALS if re.search(rx, body))
+    strong_open = bool(GEO_STRONG.search(loc))
 
     if title_limited and not _any(GEO_REGION, loc):
         job.geo, score = "blocked", score - 6; r.append(f"title limits it to {title_limited}")
-    elif _any(GEO_OPEN, loc) and not body_limit:
-        job.geo, score = "worldwide", score + 4; r.append("location says worldwide/anywhere")
-    elif _any(GEO_OPEN, loc):
-        job.geo, score = "likely-blocked", score - 3
-        r.append("location says worldwide but text limits it: " + re.sub(r"\\[a-z]|[()?\[\]|^$]", "", body_limit[0])[:40])
     elif _any(GEO_REGION, loc):
         job.geo, score = "region-ok", score + 3; r.append("location names APAC/India")
-    elif limited:
+    elif limited and not strong_open:
+        # "Any location, United States" / "Anywhere in the US": the place qualifies the open word
         job.geo, score = "blocked", score - 6; r.append(f"location limited to {limited}")
+    elif _any(GEO_OPEN, loc) and (body_limit or body_place):
+        job.geo, score = "likely-blocked", score - 3
+        r.append("location says worldwide but the text limits it: " + (f"lists {body_place}" if body_place else "eligibility"))
+    elif _any(GEO_OPEN, loc):
+        job.geo, score = "worldwide", score + 4; r.append("location says worldwide/anywhere")
     elif _any(GEO_REGION, job.title.lower()):
         job.geo, score = "region-ok", score + 3; r.append("title names APAC/India")
-    elif body_limit:
-        job.geo, score = "likely-blocked", score - 3; r.append("text limits who can apply")
+    elif body_limit or body_place:
+        job.geo, score = "likely-blocked", score - 3
+        r.append("text limits who can apply" + (f" ({body_place})" if body_place else ""))
+    elif us_signals >= 2:
+        job.geo, score = "likely-blocked", score - 3; r.append("US-only benefits/hours in text")
     elif open_hits or region_hits:
         job.geo, score = "body-ok", score + 2; r.append("description says worldwide/APAC/India")
     else:
-        job.geo, score = "unclear", score + 0; r.append("remote, region not stated")
+        job.geo, score = "unclear", score - 1; r.append("remote, region not stated")
 
     # pay
     usd_struct = job.salary_currency.upper() == "USD"

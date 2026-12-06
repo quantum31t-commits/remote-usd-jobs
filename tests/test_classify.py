@@ -256,3 +256,50 @@ def test_country_in_title_limits():
 
 def test_intern_title_beats_site_type():
     assert job(title="Software Engineer Intern", location="Remote, Global", emp_type="Full-Time").emp_type == "Internship"
+
+
+# ---------------------------------------------------------------- from the full rescan (2,800 boards)
+@pytest.mark.parametrize("loc,src", [
+    ("Groningen, Netherlands", "smartrecruiters"), ("Milan", "lever"), ("Jakarta", "greenhouse"),
+    ("Remote, Belgrade, Serbia", "smartrecruiters"), ("Calgary, Canada", "smartrecruiters"),
+    ("Any location, United States", "greenhouse"), ("Any location, Canada", "greenhouse"), ("Anywhere in the US", "greenhouse"),
+])
+def test_office_city_or_qualified_anywhere_is_limited(loc, src):
+    assert job(location=loc, source=src, remote_flag=True).geo == "blocked"
+
+
+@pytest.mark.parametrize("loc", ["Remote", "Remote job", "Remote Position", "Remote (WFH)", "Fully Remote", "Flexible / Remote"])
+def test_generic_remote_words_are_not_places(loc):
+    assert job(location=loc, source="recruitee", remote_flag=True).geo == "unclear"
+
+
+def test_smartrecruiters_country_codes():
+    assert r.country_name("in") == "India" and r.country_name("nl") == "Netherlands"
+    assert job(location="Remote, " + r.country_name("in"), source="smartrecruiters", remote_flag=True).geo == "region-ok"
+
+
+def test_location_line_in_description_overrides_anywhere():
+    j = job(location="Anywhere in the World", source="weworkremotely",
+            description="About the role. Location: San Francisco, CA | New York City, NY. Annual Salary: $325,000 USD")
+    assert j.geo == "likely-blocked"
+
+
+def test_remote_eligible_in_us_overrides_anywhere():
+    j = job(location="Anywhere in the World", source="weworkremotely",
+            description="This position is remote eligible within the United States.")
+    assert j.geo == "likely-blocked"
+
+
+def test_us_benefits_mark_plain_remote_as_us_only():
+    j = job(location="Remote", description="We offer medical, dental and vision coverage, a 401(k) match and PTO.")
+    assert j.geo == "likely-blocked"
+
+
+def test_plain_remote_without_us_signals_stays_unclear_and_ranks_low():
+    j = job(title="Backend Engineer", location="Remote", description="Join our team.")
+    assert j.geo == "unclear" and j.score < 2
+
+
+@pytest.mark.parametrize("loc", ["Kolkata", "Remote, Ahmedabad", "Kochi, Kerala", "Thiruvananthapuram", "Chandigarh / Mohali", "Jaipur"])
+def test_indian_cities_are_india(loc):
+    assert job(location=loc, source="smartrecruiters", remote_flag=True).geo == "region-ok"
