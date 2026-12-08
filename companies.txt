@@ -40,6 +40,7 @@ ashby:checkly
 ashby:deel
 ashby:duck-duck-go
 ashby:linear
+ashby:livekit
 ashby:mastra
 ashby:n8n
 ashby:oscilar
@@ -264,7 +265,6 @@ greenhouse:amaehealth
 greenhouse:amarok
 greenhouse:ambercharterschools
 greenhouse:ambiqmicroinc
-greenhouse:amca
 greenhouse:amcc
 greenhouse:amediumcorporation
 greenhouse:americaninstitutesforresearch
@@ -781,7 +781,6 @@ greenhouse:creativefabrica
 greenhouse:crescolabs
 greenhouse:cresta
 greenhouse:crfamilyofcompanies
-greenhouse:cribl
 greenhouse:crunchyroll
 greenhouse:crystaldynamics
 greenhouse:css
