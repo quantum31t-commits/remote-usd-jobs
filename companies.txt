@@ -551,7 +551,6 @@ greenhouse:bluecubeservices
 greenhouse:bluefishai
 greenhouse:bluelabsanalyticsinc
 greenhouse:blueroseresearch
-greenhouse:blueshift
 greenhouse:blueskyinnovators
 greenhouse:blueskytelepsych
 greenhouse:bluestarfamilies
@@ -893,7 +892,6 @@ greenhouse:eqtcorporation
 greenhouse:equilibriumenergy
 greenhouse:equipmentsharecom
 greenhouse:erc8585757pathlight53t353
-greenhouse:etchedai
 greenhouse:etchinc
 greenhouse:ethoslife
 greenhouse:eucalyptus
