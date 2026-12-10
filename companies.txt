@@ -53,6 +53,7 @@ ashby:runway-ml
 ashby:sentilink
 ashby:spruceid
 ashby:supabase
+ashby:turquoise-health
 ashby:wealthbox
 ashby:wealthsimple
 ashby:weave-grid
@@ -259,7 +260,6 @@ greenhouse:alumis
 greenhouse:alumniventures
 greenhouse:alvys
 greenhouse:alxafrica
-greenhouse:alxcryptoholdingsinc
 greenhouse:am-mech
 greenhouse:amaehealth
 greenhouse:amarok

@@ -568,3 +568,4 @@ greenhouse:amca
 greenhouse:cribl
 greenhouse:blueshift
 greenhouse:etchedai
+greenhouse:alxcryptoholdingsinc
