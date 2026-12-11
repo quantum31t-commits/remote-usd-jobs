@@ -569,3 +569,7 @@ greenhouse:cribl
 greenhouse:blueshift
 greenhouse:etchedai
 greenhouse:alxcryptoholdingsinc
+greenhouse:drivewealth
+greenhouse:liberate
+recruitee:blocktech
+recruitee:company

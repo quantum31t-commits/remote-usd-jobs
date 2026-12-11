@@ -841,7 +841,6 @@ greenhouse:dorsia
 greenhouse:dotdotdash
 greenhouse:doximity
 greenhouse:dragos
-greenhouse:drivewealth
 greenhouse:dropbox
 greenhouse:dropzoneai
 greenhouse:drweng
@@ -1181,7 +1180,6 @@ greenhouse:legatosecurity
 greenhouse:levelaccess
 greenhouse:leveltenenergy
 greenhouse:levitate
-greenhouse:liberate
 greenhouse:life360
 greenhouse:lighthouse
 greenhouse:lightmatter
@@ -2024,7 +2022,6 @@ recruitee:bigcartel
 recruitee:biscuitinternational
 recruitee:bitfinex
 recruitee:bkdops
-recruitee:blocktech
 recruitee:bloem
 recruitee:blog
 recruitee:blooberteam
@@ -2081,7 +2078,6 @@ recruitee:clockwise
 recruitee:cloudacademy
 recruitee:cms
 recruitee:cmscinestar
-recruitee:company
 recruitee:confidia
 recruitee:confirmo
 recruitee:conflux
