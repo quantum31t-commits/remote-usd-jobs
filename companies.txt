@@ -39,6 +39,7 @@ ashby:abridge
 ashby:checkly
 ashby:deel
 ashby:duck-duck-go
+ashby:gdi
 ashby:linear
 ashby:livekit
 ashby:mastra
@@ -82,6 +83,7 @@ ashby:xona-space
 ashby:you-health
 ashby:yubo
 ashby:zapier
+ashby:zencastr
 ashby:zenos
 ashby:ziina
 ashby:zip
@@ -464,7 +466,6 @@ greenhouse:barrfoundation
 greenhouse:baselayer
 greenhouse:baton
 greenhouse:batteryventures
-greenhouse:baubap
 greenhouse:baublebar
 greenhouse:bauerhockeycascademaveriklacrosse
 greenhouse:bayada
@@ -724,7 +725,6 @@ greenhouse:cleo
 greenhouse:clicktherapeutics
 greenhouse:cline
 greenhouse:clintonfoundation
-greenhouse:cloudchamberen
 greenhouse:cloudflare
 greenhouse:cloudsek
 greenhouse:cloverhealth
