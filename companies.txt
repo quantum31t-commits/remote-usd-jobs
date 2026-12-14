@@ -2214,7 +2214,6 @@ greenhouse:foleyhoag
 greenhouse:follettsoftware
 greenhouse:footanstey
 greenhouse:forbes
-greenhouse:forcetherapeutics
 greenhouse:forgebiologics
 greenhouse:forgen
 greenhouse:form3
@@ -2322,7 +2321,6 @@ greenhouse:gongio
 greenhouse:goodbysilversteinpartners
 greenhouse:goodfire
 greenhouse:goodinside
-greenhouse:goodjobgames
 greenhouse:goodpill
 greenhouse:goodr
 greenhouse:goodsservices
