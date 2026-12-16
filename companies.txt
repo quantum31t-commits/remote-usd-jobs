@@ -223,7 +223,6 @@ ashby:chambercardio
 ashby:charge-robotics
 ashby:chariotclaims
 ashby:checkly
-ashby:chiefai
 ashby:chromatic
 ashby:circle
 ashby:circleback
@@ -2730,7 +2729,6 @@ greenhouse:machindustries
 greenhouse:machinifyinc
 greenhouse:manscaped
 greenhouse:mantrahealth
-greenhouse:manychat
 greenhouse:maplighttherapeutics
 greenhouse:mariadbplc
 greenhouse:marshallwace
@@ -2833,7 +2831,6 @@ greenhouse:oasishealthpartners
 greenhouse:observeai
 greenhouse:obsidiansecurity
 greenhouse:obsidiantherapeutics
-greenhouse:ocrolusinc
 greenhouse:octanelending
 greenhouse:octave
 greenhouse:octus
@@ -4331,3 +4328,4 @@ workable:1-resource-group
 workable:1-stopasia
 workable:1000heads
 workable:canonical
+workable:regexseocareers
