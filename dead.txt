@@ -728,3 +728,5 @@ greenhouse:workstream
 ashby:chiefai
 greenhouse:manychat
 greenhouse:ocrolusinc
+greenhouse:layerzerolabs
+greenhouse:saltbox

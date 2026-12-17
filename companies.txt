@@ -866,6 +866,7 @@ ashby:safelease
 ashby:sagelabs.ai
 ashby:sahara
 ashby:sailorhealth
+ashby:salesjack
 ashby:salonkee
 ashby:samet-corporation
 ashby:sampura
@@ -2693,7 +2694,6 @@ greenhouse:later
 greenhouse:launchdarkly
 greenhouse:lawmatics
 greenhouse:layerhealth
-greenhouse:layerzerolabs
 greenhouse:leaflink
 greenhouse:leagueinc
 greenhouse:learningsafari
@@ -3067,7 +3067,6 @@ greenhouse:sage49
 greenhouse:saildroneinc
 greenhouse:salesloft
 greenhouse:salsify
-greenhouse:saltbox
 greenhouse:saltsecurity
 greenhouse:sambanovasystems
 greenhouse:samsara
