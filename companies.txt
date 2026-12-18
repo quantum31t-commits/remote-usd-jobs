@@ -78,7 +78,6 @@ ashby:americansupercritical
 ashby:ami
 ashby:amplify
 ashby:amplitude
-ashby:anagram
 ashby:anatomy-financial
 ashby:ande
 ashby:andel
