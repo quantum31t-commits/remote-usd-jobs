@@ -1593,7 +1593,6 @@ greenhouse:braveheartbio
 greenhouse:bravo
 greenhouse:braze
 greenhouse:breakwatercorp
-greenhouse:breezecash
 greenhouse:brex
 greenhouse:bridgebio
 greenhouse:bridgewater89
@@ -1965,7 +1964,6 @@ greenhouse:decimainternational
 greenhouse:deepintent
 greenhouse:deeplocal
 greenhouse:defcon
-greenhouse:defenseunicorns
 greenhouse:definitivehc
 greenhouse:definitivehcindia
 greenhouse:definiumtherapeutics
@@ -2581,7 +2579,6 @@ greenhouse:internaljobsatlush
 greenhouse:interstellarlab
 greenhouse:intersystems
 greenhouse:interviewengineering
-greenhouse:interwellhealth
 greenhouse:interworks
 greenhouse:inthepocket
 greenhouse:intowngolfclub
@@ -2880,7 +2877,6 @@ greenhouse:origisenergy
 greenhouse:osano
 greenhouse:oscar
 greenhouse:oshihealth
-greenhouse:ossiumhealth
 greenhouse:otrcapital1
 greenhouse:otterai
 greenhouse:otterbein

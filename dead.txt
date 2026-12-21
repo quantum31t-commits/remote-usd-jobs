@@ -746,3 +746,7 @@ greenhouse:hotmartcareersbr
 recruitee:elementinsuranceag
 recruitee:goedemiddag
 recruitee:growprogress
+greenhouse:breezecash
+greenhouse:defenseunicorns
+greenhouse:interwellhealth
+greenhouse:ossiumhealth
