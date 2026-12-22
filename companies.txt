@@ -1478,7 +1478,6 @@ greenhouse:bdainc
 greenhouse:beaconbiosignals
 greenhouse:beamhealthcare
 greenhouse:beamtherapeutics
-greenhouse:beamup
 greenhouse:beauhurst
 greenhouse:beautifulai
 greenhouse:bees
@@ -3582,7 +3581,6 @@ recruitee:bucherinvestgmbh
 recruitee:bukoinfrasupport
 recruitee:bukowaakt
 recruitee:bungemagdeburggmbh
-recruitee:bunkerdb
 recruitee:burgersverhuur
 recruitee:burgservice
 recruitee:bwhhotelsemea
