@@ -300,7 +300,6 @@ ashby:dave
 ashby:dayhoff-labs
 ashby:decagon
 ashby:dedalus-labs
-ashby:deel
 ashby:deepgram
 ashby:deepl
 ashby:deepnote
@@ -1158,7 +1157,6 @@ greenhouse:adaptivebiotechnologies
 greenhouse:adaugeohealthcare
 greenhouse:addatainitiative
 greenhouse:addepar1
-greenhouse:adelphigraduatecareers
 greenhouse:adicettherapeuticsinc
 greenhouse:aditumbio
 greenhouse:adswerveinc
@@ -1204,7 +1202,6 @@ greenhouse:airbnb
 greenhouse:aircallioinc
 greenhouse:aircapture
 greenhouse:aircompany
-greenhouse:airia
 greenhouse:airsculpt
 greenhouse:airship
 greenhouse:airspace
@@ -1502,7 +1499,6 @@ greenhouse:betsson
 greenhouse:betterhelp
 greenhouse:betterhelpcom
 greenhouse:betterment
-greenhouse:bettinghero
 greenhouse:bettyjobboard
 greenhouse:bevicareers
 greenhouse:beyondfinance
@@ -2295,7 +2291,6 @@ greenhouse:genscript
 greenhouse:gensyn
 greenhouse:geotab
 greenhouse:getbuilt
-greenhouse:getwhys
 greenhouse:gitai
 greenhouse:gitlab
 greenhouse:givecampus
@@ -2406,7 +2401,6 @@ greenhouse:hawthornemachineryco
 greenhouse:hazel
 greenhouse:hbstudios
 greenhouse:hc360
-greenhouse:hcg
 greenhouse:headlandsresearch
 greenhouse:headlandstechnologiesllc
 greenhouse:healios
@@ -3297,7 +3291,6 @@ greenhouse:underscoremarketing
 greenhouse:unframe
 greenhouse:unispace
 greenhouse:uniteus
-greenhouse:unlimitedtechnology
 greenhouse:updater
 greenhouse:upgrade
 greenhouse:upkeep
@@ -3441,7 +3434,6 @@ lever_eu:infinitygroup
 lever_eu:innogames
 lever_eu:ivcevidensia
 lever_eu:jacquemus
-lever_eu:jutromedical
 lever_eu:kaiko
 lever_eu:karllagerfeld
 lever_eu:kwalee
