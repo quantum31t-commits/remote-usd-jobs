@@ -1248,7 +1248,6 @@ greenhouse:alphasenseindia
 greenhouse:alphataraxia
 greenhouse:alta
 greenhouse:altamirafreelance
-greenhouse:altanaai
 greenhouse:altaresourcetechnologiesinc
 greenhouse:altentechnologyusa
 greenhouse:altevarcm
@@ -1886,7 +1885,6 @@ greenhouse:coupang
 greenhouse:coupanginternal
 greenhouse:courierhealth
 greenhouse:couriernewsroom
-greenhouse:coursera
 greenhouse:courtyardinc
 greenhouse:covant
 greenhouse:covar
