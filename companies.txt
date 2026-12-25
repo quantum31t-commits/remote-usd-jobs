@@ -511,7 +511,6 @@ ashby:immersivelabs
 ashby:immoweb
 ashby:immowelt
 ashby:inbeat-agency
-ashby:infinite
 ashby:influxdata
 ashby:inscribeai
 ashby:insitro
@@ -651,7 +650,6 @@ ashby:monad.foundation
 ashby:mondoo
 ashby:montauk-capital
 ashby:monterra
-ashby:montu-uk
 ashby:monumental
 ashby:morpho
 ashby:mosaic
