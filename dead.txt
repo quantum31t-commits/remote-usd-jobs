@@ -764,3 +764,6 @@ greenhouse:altanaai
 greenhouse:coursera
 ashby:infinite
 ashby:montu-uk
+ashby:deepnote
+ashby:delphi
+greenhouse:goldenpetbrands

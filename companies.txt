@@ -302,12 +302,10 @@ ashby:decagon
 ashby:dedalus-labs
 ashby:deepgram
 ashby:deepl
-ashby:deepnote
 ashby:deepslate
 ashby:definelycareers
 ashby:delfa
 ashby:delinea
-ashby:delphi
 ashby:delplayagroup
 ashby:demandbase
 ashby:denari
@@ -2305,7 +2303,6 @@ greenhouse:goatgroup
 greenhouse:godaddy
 greenhouse:gokenamericallc
 greenhouse:goldengateinstituteforai
-greenhouse:goldenpetbrands
 greenhouse:goldenstate
 greenhouse:golf
 greenhouse:golin
