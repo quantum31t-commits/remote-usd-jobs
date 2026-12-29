@@ -1972,7 +1972,6 @@ greenhouse:compliancygroupllc
 greenhouse:complyadvantage
 greenhouse:comptechcomputertechnologies
 greenhouse:comstock
-greenhouse:concentricadvisors
 greenhouse:concerthealth
 greenhouse:conga
 greenhouse:connectder
@@ -2230,7 +2229,6 @@ greenhouse:enova
 greenhouse:ensafeinc
 greenhouse:ensco
 greenhouse:ensono
-greenhouse:enterpret
 greenhouse:enterrasolutions
 greenhouse:entersekt
 greenhouse:entradatherapeutics
@@ -3534,7 +3532,6 @@ greenhouse:yurtsai
 greenhouse:zambold
 greenhouse:zenput
 greenhouse:zestyai
-greenhouse:zetachain
 greenhouse:zetaglobal
 greenhouse:zinnia
 greenhouse:zipcolimited
@@ -4993,7 +4990,6 @@ workable:eyequant
 workable:ezrecruiting
 workable:ezypay
 workable:f-l-craneand-sons-inc
-workable:f2pool-stakefish
 workable:fable-1
 workable:fabulousco
 workable:facetwealth
