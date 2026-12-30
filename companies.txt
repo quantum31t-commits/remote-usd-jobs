@@ -1474,7 +1474,6 @@ greenhouse:archerlewisservicesllc
 greenhouse:arcinstitute
 greenhouse:arco
 greenhouse:arcoeducacao
-greenhouse:ardentmc
 greenhouse:arenaclub
 greenhouse:arionkoder
 greenhouse:arive
@@ -2781,7 +2780,6 @@ greenhouse:juvare
 greenhouse:k18inc
 greenhouse:k2spacecorporation
 greenhouse:kadmos3
-greenhouse:kaizengaming
 greenhouse:kalshi
 greenhouse:karat
 greenhouse:karbon
@@ -3016,7 +3014,6 @@ greenhouse:pagerduty
 greenhouse:pagerhealth
 greenhouse:pairteam
 greenhouse:pallet
-greenhouse:pandadoc
 greenhouse:pantheon
 greenhouse:parachutehealth
 greenhouse:parachutehome
