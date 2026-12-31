@@ -260,7 +260,6 @@ ashby:commure
 ashby:como
 ashby:compiled-health
 ashby:complir
-ashby:composite
 ashby:concoursetech
 ashby:conduct
 ashby:conductorai
@@ -1012,6 +1011,7 @@ ashby:taxforce
 ashby:taxo
 ashby:teal-health
 ashby:teameigen
+ashby:teera
 ashby:tekion
 ashby:teleskope
 ashby:telus-digital
@@ -1055,7 +1055,6 @@ ashby:tides
 ashby:tillo
 ashby:tldr.tech
 ashby:toku
-ashby:tomo.ai
 ashby:tonal
 ashby:top-hat
 ashby:traba
@@ -3139,7 +3138,6 @@ greenhouse:reddit
 greenhouse:redventures
 greenhouse:redwoodmaterials
 greenhouse:refurbed
-greenhouse:relationalai
 greenhouse:relativity
 greenhouse:relaypro
 greenhouse:relex
