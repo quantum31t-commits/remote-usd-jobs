@@ -806,3 +806,14 @@ greenhouse:pandadoc
 ashby:composite
 ashby:tomo.ai
 greenhouse:relationalai
+ashby:langfuse
+greenhouse:5ca
+greenhouse:affirmedrxpbc
+greenhouse:bouldercare
+greenhouse:cbinsights
+greenhouse:fluxx
+greenhouse:fossainc
+greenhouse:fschumacherco
+greenhouse:pocketgems
+greenhouse:rdstation
+workable:farohealth
