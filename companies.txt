@@ -2771,7 +2771,6 @@ greenhouse:juvare
 greenhouse:k18inc
 greenhouse:k2spacecorporation
 greenhouse:kadmos3
-greenhouse:kalshi
 greenhouse:karat
 greenhouse:karbon
 greenhouse:karya

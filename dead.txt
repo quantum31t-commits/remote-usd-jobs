@@ -817,3 +817,4 @@ greenhouse:fschumacherco
 greenhouse:pocketgems
 greenhouse:rdstation
 workable:farohealth
+greenhouse:kalshi
